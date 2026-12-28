@@ -22,22 +22,6 @@
           }
         },
         {
-          "client_id": "23507411940-hou4dgams3num3snhqdjii3lv13g8t3c.apps.googleusercontent.com",
-          "client_type": 1,
-          "android_info": {
-            "package_name": "com.kamuradar.app",
-            "certificate_hash": "738a918af99830c4e80fbaada547c506c8739179"
-          }
-        },
-        {
-          "client_id": "23507411940-u1ua1m73ofsk4s3hvjmvgpc1lvi9lrl1.apps.googleusercontent.com",
-          "client_type": 1,
-          "android_info": {
-            "package_name": "com.kamuradar.app",
-            "certificate_hash": "d9537516b6aab97be16ca8b991c6d45f5c6fda87"
-          }
-        },
-        {
           "client_id": "23507411940-2g0ek9pinfl8bpdg0bssr454k5blk8fh.apps.googleusercontent.com",
           "client_type": 3
         }
