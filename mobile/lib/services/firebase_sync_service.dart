@@ -333,7 +333,7 @@ class FirebaseSyncService {
     await prefs.setBool(_keyIsGuest, isGuest);
   }
 
-  // 7. Tüm Kullanıcılara Canlı Bildirim Yayınla (Firestore ve FCM Kanallarına)
+  // 7. Tüm Kullanıcılara Canlı Bildirim Yayınla (Tek Kanal + Tekrar Engelleme)
   static Future<void> publishBroadcastNotification({
     required String title,
     required String body,
@@ -341,19 +341,12 @@ class FirebaseSyncService {
     String topic = "kamuradar_all",
   }) async {
     try {
-      // A. Firestore 'notifications' koleksiyonuna ekle (Bütün cihazların canlı listener'ı anında yakalar)
-      await _firestore.collection('notifications').add({
-        'title': title,
-        'body': body,
-        'url': targetUrl ?? '',
-        'topic': topic,
-        'created_at': FieldValue.serverTimestamp(),
-      });
+      bool sentViaBackend = false;
 
-      // B. Render Cloud FCM Push Bildirim Tetiklemesi (Uygulama kapalı/arka plandayken kilit ekranına düşürür)
+      // A. Önce backend FCM endpoint'ini çağır (FCM + Firestore tekil kayıt + dedup)
       try {
         final fcmUri = Uri.parse("https://kamuradar.onrender.com/api/admin/broadcast-notification");
-        await http.post(
+        final resp = await http.post(
           fcmUri,
           headers: {"Content-Type": "application/json"},
           body: json.encode({
@@ -362,9 +355,12 @@ class FirebaseSyncService {
             "promo_url": targetUrl ?? "",
             "target_topic": topic,
           }),
-        ).timeout(const Duration(seconds: 8));
-        if (kDebugMode) {
-          print("🚀 Render Cloud FCM Push Bildirimi başarıyla tetiklendi.");
+        ).timeout(const Duration(seconds: 10));
+        if (resp.statusCode >= 200 && resp.statusCode < 300) {
+          sentViaBackend = true;
+          if (kDebugMode) {
+            print("🚀 Render Cloud FCM Push Bildirimi tek kanaldan gönderildi.");
+          }
         }
       } catch (err) {
         if (kDebugMode) {
@@ -372,11 +368,17 @@ class FirebaseSyncService {
         }
       }
 
-      // C. Yönetici cihazında da yerel olarak göster
-      await NotificationService.showLocalNotification(
-        title: title,
-        body: body,
-      );
+      // B. Sadece backend ulaşılamazsa Firestore yedek kanalına tek kayıt yaz
+      if (!sentViaBackend) {
+        await _firestore.collection('notifications').add({
+          'title': title,
+          'body': body,
+          'url': targetUrl ?? '',
+          'topic': topic,
+          'type': 'admin_broadcast',
+          'created_at': FieldValue.serverTimestamp(),
+        });
+      }
 
       if (kDebugMode) {
         print("📢 Bildirim yayınlandı: $title - $body ($topic)");

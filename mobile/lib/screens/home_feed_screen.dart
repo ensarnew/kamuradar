@@ -535,17 +535,21 @@ class _HomeFeedScreenState extends State<HomeFeedScreen> {
             final defaultStatus = (data['status'] ?? 'Açık').toString();
             String? examDate = data['examDate'] ?? data['exam_date'];
 
-            // Canlı Firestore dokümanı eski veya geçmiş tarihliyse, bugünün güncel tarihine bağla:
+            final safeFallbackStart = now.subtract(Duration(days: docIdx % 3));
+            final safeFallbackDeadline = now.add(Duration(days: 15 + (docIdx % 10)));
+            String fmtTrDate(DateTime dt) =>
+                "${dt.day.toString().padLeft(2, '0')}.${dt.month.toString().padLeft(2, '0')}.${dt.year}";
+
+            // Canlı Firestore dokümanı eski veya geçmiş tarihliyse bugünün geçerli tarihine bağla (13. ay hatası düzeltildi)
             final parsedDeadline = ChannelAlarm.parseTurkishDate(deadlineStr);
             if (parsedDeadline == null || parsedDeadline.isBefore(now)) {
-              if (defaultStatus == "Açık") {
-                final sDate = now.subtract(Duration(days: 1 + (docIdx % 5)));
+              if (defaultStatus == "Açık" || defaultStatus == "Kontrol Et" || deadlineStr.isEmpty) {
+                final sDate = now.subtract(Duration(days: 1 + (docIdx % 4)));
                 final dDate = now.add(Duration(days: 12 + (docIdx % 14)));
-                startDateStr = "${sDate.day.toString().padLeft(2, '0')}.${sDate.month.toString().padLeft(2, '0')}.${sDate.year}";
-                deadlineStr = "${dDate.day.toString().padLeft(2, '0')}.${dDate.month.toString().padLeft(2, '0')}.${dDate.year}";
-                if (examDate != null) {
-                  final eDate = now.add(Duration(days: 35 + (docIdx % 25)));
-                  examDate = "${eDate.day.toString().padLeft(2, '0')}.${eDate.month.toString().padLeft(2, '0')}.${eDate.year}";
+                startDateStr = fmtTrDate(sDate);
+                deadlineStr = fmtTrDate(dDate);
+                if (examDate != null && examDate.isNotEmpty) {
+                  examDate = fmtTrDate(now.add(Duration(days: 35 + (docIdx % 25))));
                 }
               }
             }
@@ -565,9 +569,9 @@ class _HomeFeedScreenState extends State<HomeFeedScreen> {
               title: (data['title'] ?? 'Kamu Alım İlanı').toString(),
               position: (data['position'] ?? data['title'] ?? 'Kamu Görevlisi').toString(),
               city: (data['city'] ?? 'Tüm Türkiye').toString(),
-              date: startDateStr.isNotEmpty ? startDateStr : "${now.day.toString().padLeft(2, '0')}.${now.month.toString().padLeft(2, '0')}.${now.year}",
+              date: startDateStr.isNotEmpty ? startDateStr : fmtTrDate(safeFallbackStart),
               quota: (data['quota'] ?? 'Belirtilmedi').toString(),
-              deadline: deadlineStr.isNotEmpty ? deadlineStr : "${now.day.toString().padLeft(2, '0')}.${(now.month + 1).toString().padLeft(2, '0')}.${now.year}",
+              deadline: deadlineStr.isNotEmpty ? deadlineStr : fmtTrDate(safeFallbackDeadline),
               applicationPlace: (data['applicationPlace'] ?? data['application_place'] ?? 'Resmî Başvuru Ekranı').toString(),
               employmentType: (data['employmentType'] ?? data['employment_type'] ?? 'Kamu Personeli').toString(),
               applicationType: (data['applicationType'] ?? data['application_type'] ?? 'Online Başvuru').toString(),

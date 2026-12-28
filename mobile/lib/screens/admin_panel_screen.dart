@@ -46,43 +46,43 @@ class _AdminPanelScreenState extends State<AdminPanelScreen> {
   int _activeListingCount = 118;
   final int _purgedCount = 17;
 
-  // Hazır Bildirim Şablonları (5-6 Adet)
+  // Hazır Bildirim Şablonları (Etik, Dürüst ve Doğrudan Resmî Kaynaklı)
   final List<Map<String, String>> _readyTemplates = [
     {
-      "badge": "📢 Yeni Alımlar",
-      "title": "📢 Yeni Kamu & Memur İlanları Listelendi!",
-      "body": "Radarda bugün 30+ yeni kamu personeli ve memur alım ilanı yayınlandı. Başvurular başlamadan inceleyin!",
-      "url": "https://kamuradar.app",
+      "badge": "Yeni Resmî İlan",
+      "title": "Yeni Resmî Kamu İlanı Eklendi",
+      "body": "Resmî Gazete ve kurum duyuruları güncellendi. Kadro, şartlar ve başvuru adresini uygulama içinden inceleyin.",
+      "url": "https://kamuilan.sbb.gov.tr",
     },
     {
-      "badge": "📅 Sınav Takvimi",
-      "title": "📅 ÖSYM Sınav ve Tercih Takvimi Açıklandı!",
-      "body": "KPSS, YDS, ALES ve DGS sınav başvuru ve tercih takvimleri güncellendi. Takviminizi hemen kontrol edin.",
+      "badge": "Sınav Takvimi",
+      "title": "ÖSYM Sınav Takvimini Kontrol Edin",
+      "body": "KPSS, ALES, DGS ve YDS başvuru tarihlerini kaçırmamak için güncel resmî takvimi inceleyin.",
       "url": "https://ais.osym.gov.tr",
     },
     {
-      "badge": "🎖️ Askeri & Polis",
-      "title": "🎖️ Polislik ve Askeri Alımlar Başladı!",
-      "body": "POMEM, Jandarma ve MSB subay/astsubay alım duyuruları aktif. Başvuru şartları için tıklayın.",
-      "url": "https://vatandas.jandarma.gov.tr",
+      "badge": "Askeri & Polis",
+      "title": "Emniyet & Jandarma Duyuru Hatırlatması",
+      "body": "POMEM, Jandarma ve MSB personel temin duyuruları için resmî başvuru portalını kontrol edebilirsiniz.",
+      "url": "https://personeltemin.jandarma.gov.tr",
     },
     {
-      "badge": "⏰ Son Günler",
-      "title": "⏰ Son Başvuru Tarihleri Yaklaşıyor!",
-      "body": "Bu hafta başvuruları sona erecek bakanlık ve kamu ilanlarını kaçırmayın. Başvuru süresini kontrol edin.",
-      "url": "https://kamuradar.app",
+      "badge": "Son Başvuru",
+      "title": "Başvurusu Yaklaşan İlanları İnceleyin",
+      "body": "İlgilendiğiniz ilanların son başvuru tarihlerini ve gerekli belgeleri önceden kontrol edin.",
+      "url": "https://kariyerkapisi.gov.tr",
     },
     {
-      "badge": "⚖️ Bakanlıklar",
-      "title": "⚖️ Adalet ve Sağlık Bakanlığı Alımları!",
-      "body": "Zabıt katibi, infaz koruma memuru ve sağlık personeli alımları yayında! Kontenjanları inceleyin.",
-      "url": "https://pgm.adalet.gov.tr",
+      "badge": "Bakanlık İlanları",
+      "title": "Bakanlık Personel Alım Duyurusu",
+      "body": "Bakanlıklar tarafından yayımlanan yeni sözleşmeli/kadrolu alım şartları için resmî ilan metnine göz atın.",
+      "url": "https://www.resmigazete.gov.tr",
     },
     {
-      "badge": "👑 VIP Fırsat",
-      "title": "👑 KamuRadar VIP: 1 Alana 1 Bedava!",
-      "body": "Aile Planı ile tek abonelikle 2 kişi sınırsız anlık bildirim ve özel web sayfası takibi kazanın.",
-      "url": "https://kamuradar.app/vip",
+      "badge": "VIP Bilgi",
+      "title": "KamuRadar VIP: Reklamsız & Özel Takip",
+      "body": "2 kişilik Aile Planı ile reklamsız kullanım ve dilediğiniz resmî web sayfası için özel takip özelliği açılır.",
+      "url": "",
     },
   ];
 

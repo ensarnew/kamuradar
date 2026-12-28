@@ -117,7 +117,7 @@ class _ProfileSettingsScreenState extends State<ProfileSettingsScreen> {
             ),
             onPressed: () async {
               final pwd = controller.text.trim();
-              if (pwd == "Ensarakyr110823.AZRA") {
+              if (pwd == "ensarakyr23072005") {
                 Navigator.pop(ctx);
                 await Navigator.push(
                   context,
@@ -161,6 +161,19 @@ class _ProfileSettingsScreenState extends State<ProfileSettingsScreen> {
     _isVip = widget.isVip;
     _checkVipStatus();
     _loadAlarmStats();
+    _loadNotificationPrefs();
+  }
+
+  Future<void> _loadNotificationPrefs() async {
+    final prefs = await NotificationService.getNotificationPreferences();
+    if (mounted) {
+      setState(() {
+        _dailyScanNotification = prefs['general'] ?? true;
+        _urgentLastDayAlert = prefs['urgentLastDay'] ?? true;
+        _notificationSound = prefs['sound'] ?? true;
+        _notificationVibrate = prefs['vibrate'] ?? true;
+      });
+    }
   }
 
   Future<void> _loadAlarmStats() async {
@@ -1129,15 +1142,18 @@ class _ProfileSettingsScreenState extends State<ProfileSettingsScreen> {
           ),
           const SizedBox(height: 12),
 
-          // Gündüz Otomatik Tarama (10:00 - 22:00)
+          // Günlük Yeni İlan Bildirimleri (Spam Korumalı)
           SwitchListTile(
             contentPadding: EdgeInsets.zero,
             dense: true,
-            title: const Text("Gündüz Otomatik Tarama (10:00 - 22:00)", style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Color(0xFFF8FAFC))),
-            subtitle: const Text("10:00, 12:00, 14:00, 16:00, 18:00, 20:00, 22:00 saatlerinde 2 saatte bir taranır. Gece sessizdir.", style: TextStyle(fontSize: 10, color: Color(0xFF94A3B8))),
+            title: const Text("Yeni İlan Bildirimleri (Sessiz Saat: 22:00 - 09:00)", style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Color(0xFFF8FAFC))),
+            subtitle: const Text("Yalnızca gerçekten yeni resmî ilan bulunduğunda günde en fazla 2 özet bildirimi gönderilir.", style: TextStyle(fontSize: 10, color: Color(0xFF94A3B8))),
             value: _dailyScanNotification,
             activeThumbColor: AppTheme.primaryBlue,
-            onChanged: (v) => setState(() => _dailyScanNotification = v),
+            onChanged: (v) async {
+              setState(() => _dailyScanNotification = v);
+              await NotificationService.setGeneralNotificationsEnabled(v);
+            },
           ),
           const Divider(height: 1),
 
@@ -1149,7 +1165,10 @@ class _ProfileSettingsScreenState extends State<ProfileSettingsScreen> {
             subtitle: const Text("Takip ettiğiniz ilanın son başvuru gününde acil hatırlatma.", style: TextStyle(fontSize: 10, color: Color(0xFF94A3B8))),
             value: _urgentLastDayAlert,
             activeThumbColor: AppTheme.primaryBlue,
-            onChanged: (v) => setState(() => _urgentLastDayAlert = v),
+            onChanged: (v) async {
+              setState(() => _urgentLastDayAlert = v);
+              await NotificationService.setUrgentLastDayEnabled(v);
+            },
           ),
           const Divider(height: 1, color: Color(0xFF1E2D4A)),
 
@@ -1160,10 +1179,11 @@ class _ProfileSettingsScreenState extends State<ProfileSettingsScreen> {
             title: const Text("Bildirim Sesi", style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Color(0xFFF8FAFC))),
             value: _notificationSound,
             activeThumbColor: AppTheme.primaryBlue,
-            onChanged: (v) => setState(() => _notificationSound = v),
+            onChanged: (v) async {
+              setState(() => _notificationSound = v);
+              await NotificationService.setSoundEnabled(v);
+            },
           ),
-          const Divider(height: 1, color: Color(0xFF1E2D4A)),
-
           const Divider(height: 1, color: Color(0xFF1E2D4A)),
 
           // Titreşim
@@ -1173,7 +1193,10 @@ class _ProfileSettingsScreenState extends State<ProfileSettingsScreen> {
             title: const Text("Titreşim", style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Color(0xFFF8FAFC))),
             value: _notificationVibrate,
             activeThumbColor: AppTheme.primaryBlue,
-            onChanged: (v) => setState(() => _notificationVibrate = v),
+            onChanged: (v) async {
+              setState(() => _notificationVibrate = v);
+              await NotificationService.setVibrateEnabled(v);
+            },
           ),
           const SizedBox(height: 14),
 
@@ -1194,8 +1217,10 @@ class _ProfileSettingsScreenState extends State<ProfileSettingsScreen> {
               ),
               onPressed: () async {
                 await NotificationService.showLocalNotification(
-                  title: "KamuRadar Test Bildirimi 🔔",
-                  body: "Tebrikler! Bildirim sisteminiz başarıyla yapılandırıldı ve çalışıyor.",
+                  title: "KamuRadar Test Bildirimi",
+                  body: "Bildirim ayarlarınız aktif. Yalnızca yeni ve önemli duyurularda bildirim alırsınız.",
+                  isTest: true,
+                  consumeQuota: false,
                 );
                 if (context.mounted) {
                   ScaffoldMessenger.of(context).showSnackBar(

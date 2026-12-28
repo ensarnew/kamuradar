@@ -314,15 +314,14 @@ def get_user_status(user_id: str):
 
 @app.post("/api/cron/trigger-12pm")
 @app.post("/api/cron/trigger-slot")
-def trigger_periodic_cron(slot_hour: Optional[int] = None):
+def trigger_periodic_cron(slot_hour: Optional[int] = None, force: bool = False):
     """
-    10:00, 12:00, 14:00, 16:00, 18:00, 20:00, 22:00 periyotlarında
-    canlı kamu kaynaklarını (Resmî Gazete, İŞKUR, CBİKO) tarar,
-    yeni ilanları Firestore 'announcements' koleksiyonuna doğrudan basar
-    ve 'kamuradar_all' ile 'announcements' konularına anlık push bildirim fırlatır.
+    Canlı kamu kaynaklarını (Resmî Gazete vb.) tarar.
+    Sunucu tarafı 2 saatlik cooldown korumasıyla spam bildirimleri tamamen engeller.
+    Yalnızca gerçekten yeni tespit edilen ilanlar için tek seferlik bildirim gönderir.
     """
     try:
-        report = Daily12PMScheduler.run_daily_12pm_batch()
+        report = Daily12PMScheduler.run_daily_12pm_batch(force=force)
         return report
     except Exception as e:
         import traceback
@@ -403,13 +402,19 @@ def send_admin_broadcast_notification(req: AdminBroadcastNotificationRequest):
         data={
             "click_action": "FLUTTER_NOTIFICATION_CLICK",
             "url": req.promo_url or "",
-            "type": "promo_ad",
+            "type": "promo_ad" if req.promo_url else "admin_broadcast",
             "is_external_link": "true" if req.promo_url else "false"
-        }
+        },
+        bypass_rate_limit=True,
+        ignore_quiet_hours=True,
     )
     return {
-        "status": "success",
-        "message": f"'{req.title}' bildirimi tüm kullanıcılara fırlatıldı!",
+        "status": result.get("status", "success"),
+        "message": (
+            f"'{req.title}' bildirimi gönderildi."
+            if result.get("status") in ("sent", "simulated")
+            else "Aynı bildirim yakın zamanda zaten gönderildiği için tekrar engellendi."
+        ),
         "target_url": req.promo_url,
         "fcm_response": result
     }
@@ -460,36 +465,32 @@ def admin_scan_custom_watchers():
         updated_links = []
         notifications_sent = 0
 
+        from datetime import datetime
+        today_tag = datetime.now().strftime("%Y-%m-%d")
+
         for watcher_id, watcher in list(db.custom_watchers.items()):
             try:
                 has_update, message = CustomUrlWatcherService.scan_watcher_12pm(watcher)
-                title = f"🎯 Özel Link Takibi: {watcher.label}" if has_update else f"🔍 Özel Link Raporu: {watcher.label}"
-                
-                FirebaseNotificationService.send_push_notification(
-                    topic=f"watcher_{watcher.id}",
-                    title=title,
-                    body=message,
-                    data={"url": watcher.url, "watcher_id": watcher.id, "type": "custom_watcher"}
-                )
-                notifications_sent += 1
-
                 if has_update:
+                    notif_res = FirebaseNotificationService.send_push_notification(
+                        topic=f"watcher_{watcher.id}",
+                        title=f"Özel Takip Güncellemesi: {watcher.label}",
+                        body=message,
+                        data={"url": watcher.url, "watcher_id": watcher.id, "type": "custom_watcher"},
+                        dedup_key=f"watcher_update:{watcher.id}:{today_tag}",
+                    )
+                    if notif_res.get("status") in ("sent", "simulated"):
+                        notifications_sent += 1
                     updated_links.append({"id": watcher.id, "label": watcher.label, "url": watcher.url, "message": message})
             except Exception as w_err:
                 print(f"Watcher scan error ({watcher_id}): {w_err}")
 
-        # Eğer taranan link varsa kamuradar_all konusuna da genel tarama özeti bildir
-        if notifications_sent > 0:
-            FirebaseNotificationService.send_push_notification(
-                topic="kamuradar_all",
-                title="📡 Özel Link Takipçisi Taraması Tamamlandı",
-                body=f"Özel takip linkleriniz kontrol edildi. Yeni duyurular ilgililerine iletildi.",
-                data={"type": "custom_watcher_batch"}
-            )
-
         return {
             "status": "success",
-            "message": f"{loaded_count} adet özel link tarandı, {notifications_sent} bildirim gönderildi.",
+            "message": (
+                f"{loaded_count} adet özel link tarandı, {len(updated_links)} değişiklik bulundu, "
+                f"{notifications_sent} hedefli bildirim gönderildi."
+            ),
             "scanned_count": loaded_count,
             "updated_count": len(updated_links),
             "notifications_sent": notifications_sent,

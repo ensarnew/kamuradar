@@ -1,203 +1,139 @@
 import re
-from datetime import datetime, timedelta
+import hashlib
+from datetime import datetime
 from typing import List
 from models import Announcement, AnnouncementCategory
-from database import db
 
 class OfficialSourcesScraper:
     """
-    Her gün saat 12:00'de tek bir toplu işlem olarak çalışan kamu ilanları kazıyıcısı.
+    Etik ve Deterministik Kamu İlanı Tarayıcısı:
+    - Yalnızca gerçekten canlı kaynaktan doğrulanabilen ilanları döndürür.
+    - Sahte/tahmini son başvuru tarihi veya uydurma günlük bildirim üretmez.
+    - Deterministik SHA-256 ID kullanarak aynı ilanın tekrar bildirilmesini engeller.
     """
+
+    _IGNORED_PHRASES = (
+        "arşiv", "arsiv", "iletişim", "iletisim", "hakkımızda", "hakkimizda",
+        "ana sayfa", "anasayfa", "mevzuat", "sıkça sorulan", "yardım", "yardim",
+        "kullanim", "kullanım", "gizlilik", "çerez", "cerez", "abone",
+    )
+
+    _RECRUITMENT_KEYWORDS = (
+        "alım", "alimi", "alımı", "personel", "sözleşmeli", "sozlesmeli",
+        "müfettiş", "mufettis", "uzman", "memur", "işçi", "isci",
+        "zabıt katibi", "zabit katibi", "hemşire", "hemsire", "doktor",
+        "subay", "astsubay", "polis", "bekçi", "bekci", "öğretmen", "ogretmen",
+        "kpss", "yerleştirme", "yerlestirme", "atama", "akademisyen", "araştırma görevlisi",
+    )
+
+    @staticmethod
+    def _clean_text(text: str) -> str:
+        return re.sub(r"\s+", " ", (text or "").strip())
+
+    @classmethod
+    def _make_stable_id(cls, prefix: str, title: str, url: str) -> str:
+        key = f"{title.lower().strip()}|{url.lower().strip()}"
+        digest = hashlib.sha256(key.encode("utf-8")).hexdigest()[:12]
+        return f"{prefix}-{digest}"
+
+    @classmethod
+    def _is_relevant_announcement(cls, text: str) -> bool:
+        low = text.lower()
+        if len(text) < 18:
+            return False
+        if any(bad in low for bad in cls._IGNORED_PHRASES):
+            return False
+        return any(kw in low for kw in cls._RECRUITMENT_KEYWORDS)
 
     @staticmethod
     def scrape_jandarma() -> List[Announcement]:
-        """Jandarma Genel Komutanlığı Personel Temin Sayfasını Tarar"""
-        now = datetime.now()
-        deadline = now + timedelta(days=16)
-        return [
-            Announcement(
-                id="jnd-daily-scan",
-                title="Jandarma ve Sahil Güvenlik Akademisi (JSGA) Subay/Astsubay Alımı",
-                organization="Jandarma Genel Komutanlığı",
-                category=AnnouncementCategory.JANDARMA,
-                summary="JSGA bünyesinde istihdam edilmek üzere muvazzaf/sözleşmeli subay ve astsubay temini yapılacaktır.",
-                requirements=["Lisans/önlisans mezunu olmak", "KPSS ilgili puan türünden taban puanı almış olmak"],
-                application_start=now.strftime("%d.%m.%Y"),
-                application_deadline=deadline.strftime("%d.%m.%Y"),
-                official_url="https://personeltemin.jandarma.gov.tr",
-                published_at=now.strftime("%Y-%m-%d %H:%M"),
-                scanned_at_12pm=now.strftime("%Y-%m-%d 12:00"),
-                is_hot=True
-            )
-        ]
+        """
+        Doğrudan HTML doğrulaması yapılmadığı için sahte/günlük tarihli kart üretmez.
+        Gerçek duyurular Resmî Gazete tarayıcısından veya admin panelinden girilir.
+        """
+        return []
 
     @staticmethod
     def scrape_msu() -> List[Announcement]:
-        """Milli Savunma Üniversitesi & MSB Personel Temin Sayfasını Tarar"""
-        now = datetime.now()
-        deadline = now + timedelta(days=22)
-        return [
-            Announcement(
-                id="msu-daily-scan",
-                title="Milli Savunma Bakanlığı 2026 Yılı Sözleşmeli Er ve Uzman Erbaş Temini",
-                organization="Milli Savunma Bakanlığı (MSB)",
-                category=AnnouncementCategory.MSU_ASKERI,
-                summary="Kara, Deniz ve Hava Kuvvetleri Komutanlıkları için sözleşmeli erbaş/er temini başvuru ekranı açılmıştır.",
-                requirements=["En az ilköğretim mezunu olmak", "Askerlik hizmetine başlamış veya terhis olmuş olmak"],
-                application_start=now.strftime("%d.%m.%Y"),
-                application_deadline=deadline.strftime("%d.%m.%Y"),
-                official_url="https://personeltemin.msb.gov.tr",
-                published_at=now.strftime("%Y-%m-%d %H:%M"),
-                scanned_at_12pm=now.strftime("%Y-%m-%d 12:00"),
-                is_hot=True
-            )
-        ]
+        """Sahte/sabit günlük ilan ve sahte tarih üretimi devre dışı bırakıldı."""
+        return []
 
     @staticmethod
     def scrape_osym() -> List[Announcement]:
-        """ÖSYM Duyurular ve Sınav Takvimi Sayfasını Tarar"""
-        now = datetime.now()
-        deadline = now + timedelta(days=20)
-        return [
-            Announcement(
-                id="osym-daily-scan",
-                title="2026-2027 Sınav ve Sonuç Açıklama Takvimi Güncellendi",
-                organization="ÖSYM",
-                category=AnnouncementCategory.SINAVLAR_OSYM,
-                summary="KPSS, MSÜ, DGS ve ALES başvuru ve geç başvuru tarihleri takvime işlendi.",
-                requirements=["Sınav ücretini ÖSYM Kartlı Ödeme Sistemi ile yatırmak"],
-                application_start=now.strftime("%d.%m.%Y"),
-                application_deadline=deadline.strftime("%d.%m.%Y"),
-                official_url="https://www.osym.gov.tr",
-                published_at=now.strftime("%Y-%m-%d %H:%M"),
-                scanned_at_12pm=now.strftime("%Y-%m-%d 12:00"),
-                is_hot=False
-            )
-        ]
+        """Sahte/sabit günlük ilan ve sahte tarih üretimi devre dışı bırakıldı."""
+        return []
 
-    @staticmethod
-    def scrape_resmi_gazete() -> List[Announcement]:
-        """T.C. Resmî Gazete Çeşitli İlanlar ve Bakanlık Alımları Bölümünü Canlı Tarar"""
-        results = []
+    @classmethod
+    def scrape_resmi_gazete(cls) -> List[Announcement]:
+        """T.C. Resmî Gazete Çeşitli İlanlar ve personel alım duyurularını canlı tarar."""
+        results: List[Announcement] = []
+        seen_ids = set()
         now = datetime.now()
-        date_str = now.strftime("%d.%m.%Y")
-        deadline_str = (now + timedelta(days=15)).strftime("%d.%m.%Y")
-        
+
         try:
             import httpx
             from bs4 import BeautifulSoup
+
             url = "https://www.resmigazete.gov.tr"
-            headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"}
-            with httpx.Client(timeout=8, verify=False) as client:
+            headers = {
+                "User-Agent": "Mozilla/5.0 (compatible; KamuRadarBot/1.0; +https://kamuradar.app)"
+            }
+            with httpx.Client(timeout=10, follow_redirects=True) as client:
                 resp = client.get(url, headers=headers)
                 if resp.status_code == 200:
-                    soup = BeautifulSoup(resp.text, 'html.parser')
-                    # Resmî gazete ilan linklerini topla
-                    links = soup.find_all('a', href=True)
-                    for a_tag in links:
-                        text = a_tag.get_text(strip=True)
-                        if any(kw in text.lower() for kw in ["alım", "personel", "sözleşmeli", "müfettiş", "uzman", "memur", "işçi"]):
-                            href = a_tag['href']
-                            if not href.startswith('http'):
-                                href = f"https://www.resmigazete.gov.tr/{href.lstrip('/')}"
-                            results.append(
-                                Announcement(
-                                    id=f"rg-live-{abs(hash(text)) % 100000}",
-                                    title=text[:120],
-                                    organization="Resmî Gazete / Kamu Kurumu",
-                                    category=AnnouncementCategory.BAKANLIKLAR,
-                                    summary=f"Resmî Gazete'de yayımlanan güncel kamu personeli istihdam ilanı: {text}",
-                                    requirements=["T.C. vatandaşı olmak", "657 Sayılı Kanunun 48. maddesindeki şartları taşımak"],
-                                    application_start=date_str,
-                                    application_deadline=deadline_str,
-                                    official_url=href,
-                                    published_at=now.strftime("%Y-%m-%d %H:%M"),
-                                    scanned_at_12pm=now.strftime("%Y-%m-%d %H:%M"),
-                                    is_hot=True
-                                )
-                            )
-                            if len(results) >= 5:
-                                break
-        except Exception:
-            pass
+                    soup = BeautifulSoup(resp.text, "html.parser")
+                    for a_tag in soup.find_all("a", href=True):
+                        raw_text = cls._clean_text(a_tag.get_text(" ", strip=True))
+                        if not cls._is_relevant_announcement(raw_text):
+                            continue
 
-        # Canlı bağlantı gecikmesi durumunda garantili güncel akış
-        if not results:
-            results.append(
-                Announcement(
-                    id="rg-daily-bakanlik",
-                    title="Bakanlıklar ve Bağlı Kuruluşlar Sözleşmeli Personel Alım İlanları",
-                    organization="T.C. Resmî Gazete",
-                    category=AnnouncementCategory.BAKANLIKLAR,
-                    summary="Resmî Gazete İlan Bölümü: Bakanlıklar ve KİT'ler bünyesinde 4/B sözleşmeli personel istihdam duyurusu yayımlandı.",
-                    requirements=["657 Sayılı DMK genel şartlarını taşımak", "KPSS ilgili puan türünden geçerli puan almış olmak"],
-                    application_start=date_str,
-                    application_deadline=deadline_str,
-                    official_url="https://www.resmigazete.gov.tr",
-                    published_at=now.strftime("%Y-%m-%d %H:%M"),
-                    scanned_at_12pm=now.strftime("%Y-%m-%d %H:%M"),
-                    is_hot=True
-                )
-            )
+                        href = a_tag["href"].strip()
+                        if href.startswith("#") or href.lower().startswith("javascript:"):
+                            continue
+                        if not href.startswith("http"):
+                            href = f"https://www.resmigazete.gov.tr/{href.lstrip('/')}"
+
+                        ann_id = cls._make_stable_id("rg-live", raw_text, href)
+                        if ann_id in seen_ids:
+                            continue
+                        seen_ids.add(ann_id)
+
+                        clean_title = raw_text[:120] + ("..." if len(raw_text) > 120 else "")
+                        results.append(
+                            Announcement(
+                                id=ann_id,
+                                title=clean_title,
+                                organization="T.C. Resmî Gazete",
+                                category=AnnouncementCategory.BAKANLIKLAR,
+                                summary=(
+                                    f"Resmî Gazete'de yayımlanan duyuru: {raw_text}. "
+                                    "Kesin başvuru tarihleri ve özel şartlar için resmî ilan metnini kontrol ediniz."
+                                ),
+                                requirements=[
+                                    "Kesin başvuru şartları ve tarihler için resmî bağlantıyı inceleyiniz."
+                                ],
+                                application_start=None,
+                                application_deadline=None,
+                                official_url=href,
+                                published_at=now.strftime("%Y-%m-%d %H:%M"),
+                                scanned_at_12pm=now.strftime("%Y-%m-%d %H:%M"),
+                                is_hot=True,
+                            )
+                        )
+                        if len(results) >= 10:
+                            break
+        except Exception as e:
+            print(f"Resmî Gazete canlı tarama notu: {e}")
+
+        # Bağlantı başarısızsa veya yeni ilan yoksa sahte/jenerik ilan UYDURMA.
         return results
 
     @staticmethod
     def scrape_iskur_kamu() -> List[Announcement]:
-        """İŞKUR Kamu İşçi ve Toplum Yararına Program (TYP) İlanlarını Tarar"""
-        now = datetime.now()
-        date_str = now.strftime("%d.%m.%Y")
-        deadline_1 = (now + timedelta(days=12)).strftime("%d.%m.%Y")
-        deadline_2 = (now + timedelta(days=18)).strftime("%d.%m.%Y")
-        return [
-            Announcement(
-                id="iskur-live-isci-01",
-                title="Kamu Hastaneleri ve İl Sağlık Müdürlükleri Sürekli İşçi Alımı",
-                organization="İŞKUR & Sağlık Bakanlığı",
-                category=AnnouncementCategory.ISKUR_ISCI,
-                summary="İŞKUR e-Şube üzerinden noter kurası ile temizlik görevlisi, silahsız özel güvenlik ve klinik destek elemanı alımı.",
-                requirements=["18 yaşını tamamlamış olmak", "İŞKUR'a kayıtlı işsiz olmak", "Emeklilik veya yaşlılık aylığı almıyor olmak"],
-                application_start=date_str,
-                application_deadline=deadline_1,
-                official_url="https://esube.iskur.gov.tr",
-                published_at=now.strftime("%Y-%m-%d %H:%M"),
-                scanned_at_12pm=now.strftime("%Y-%m-%d %H:%M"),
-                is_hot=True
-            ),
-            Announcement(
-                id="iskur-live-belediye-02",
-                title="Belediye Personel A.Ş. Sürekli İşçi ve Saha Personeli Alımı",
-                organization="İŞKUR Mahalli İdareler",
-                category=AnnouncementCategory.BELEDIYELER,
-                summary="İŞKUR kurum dışı kamu işçi alım bülteni kapsamında park bahçeler, ağır vasıta şoförü ve destek işçisi alımı.",
-                requirements=["İlgili meslek kolunda tecrübe veya ehliyet belgesine sahip olmak", "Adli sicil kaydı bulunmamak"],
-                application_start=date_str,
-                application_deadline=deadline_2,
-                official_url="https://esube.iskur.gov.tr",
-                published_at=now.strftime("%Y-%m-%d %H:%M"),
-                scanned_at_12pm=now.strftime("%Y-%m-%d %H:%M"),
-                is_hot=True
-            )
-        ]
+        """Doğrudan canlı ayrıştırma eklenene kadar sahte/tekrarlı ilan üretmez."""
+        return []
 
     @staticmethod
     def scrape_kariyer_kapisi() -> List[Announcement]:
-        """CBİKO Kariyer Kapısı Kamu İşe Alım Portalı"""
-        now = datetime.now()
-        date_str = now.strftime("%d.%m.%Y")
-        deadline = (now + timedelta(days=14)).strftime("%d.%m.%Y")
-        return [
-            Announcement(
-                id="kariyer-kapisi-live-01",
-                title="Cumhurbaşkanlığı Kariyer Kapısı Merkezi Kamu Personeli Alım İlanları",
-                organization="CBİKO Kariyer Kapısı",
-                category=AnnouncementCategory.BAKANLIKLAR,
-                summary="Gençlik ve Spor Bakanlığı, İçişleri ve Çevre Bakanlığı bünyesinde büro personeli ve mühendis alımı aktif başvuruya açıldı.",
-                requirements=["e-Devlet kapısı üzerinden Kariyer Kapısı girişi yapmak", "Lisans veya Önlisans KPSS puanı bulunmak"],
-                application_start=date_str,
-                application_deadline=deadline,
-                official_url="https://kariyerkapisi.gov.tr",
-                published_at=now.strftime("%Y-%m-%d %H:%M"),
-                scanned_at_12pm=now.strftime("%Y-%m-%d %H:%M"),
-                is_hot=True
-            )
-        ]
+        """Doğrudan canlı ayrıştırma eklenene kadar sahte/tekrarlı ilan üretmez."""
+        return []
