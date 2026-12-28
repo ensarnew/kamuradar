@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'package:http/http.dart' as http;
+import 'package:shared_preferences/shared_preferences.dart';
 import '../models/announcement.dart';
 import '../models/custom_link.dart';
 import '../models/exam_schedule.dart';
@@ -8,10 +9,100 @@ class ApiService {
   // Render üzerinde çalışan canlı FastAPI sunucu adresi
   static const String baseUrl = "https://kamuradar.onrender.com";
 
+  // Sunucu tarafı yönetici oturum belirteci (şifre uygulama kodunda tutulmaz!)
+  static String? _adminToken;
+  static const String _liveCacheKey = "cache_verified_live_announcements_v1";
+
+  static String? get adminToken => _adminToken;
+  static bool get hasAdminSession => _adminToken != null && _adminToken!.isNotEmpty;
+
+  static void clearAdminToken() {
+    _adminToken = null;
+  }
+
   static Map<String, String> get _headers => {
     "Content-Type": "application/json",
     "Accept": "application/json",
   };
+
+  static Map<String, String> get adminHeaders => {
+    ..._headers,
+    if (_adminToken != null && _adminToken!.isNotEmpty) "X-Admin-Token": _adminToken!,
+  };
+
+  /// Yönetici şifresini sunucuda doğrular ve 24 saatlik imzalı token alır.
+  static Future<bool> adminLogin(String password) async {
+    try {
+      final response = await http.post(
+        Uri.parse("$baseUrl/api/admin/login"),
+        headers: _headers,
+        body: jsonEncode({"password": password.trim()}),
+      ).timeout(const Duration(seconds: 12));
+      if (response.statusCode == 200) {
+        final data = jsonDecode(utf8.decode(response.bodyBytes));
+        final token = (data['token'] ?? '').toString();
+        if (token.isNotEmpty) {
+          _adminToken = token;
+          return true;
+        }
+      }
+      return false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// %100 gerçek ve resmî kaynaklardan (kamuilan.sbb.gov.tr, ÖSYM, Resmî Gazete)
+  /// çekilen doğrulanmış canlı ilanları döndürür. İnternet yoksa son doğrulanmış önbelleği verir.
+  static Future<Map<String, dynamic>> getLiveVerifiedAnnouncements({
+    bool refresh = false,
+    bool includeClosed = false,
+  }) async {
+    final prefs = await SharedPreferences.getInstance();
+    try {
+      final uri = Uri.parse(
+        "$baseUrl/api/announcements/live?refresh=$refresh&include_closed=$includeClosed",
+      );
+      final response = await http.get(uri, headers: _headers).timeout(const Duration(seconds: 20));
+      if (response.statusCode == 200) {
+        final rawBody = utf8.decode(response.bodyBytes);
+        final data = jsonDecode(rawBody) as Map<String, dynamic>;
+        final list = data['announcements'];
+        if (list is List && list.isNotEmpty) {
+          await prefs.setString(_liveCacheKey, rawBody);
+          return {
+            'from_cache': false,
+            'fetched_at': data['fetched_at'] ?? '',
+            'sources': data['sources'] ?? {},
+            'announcements': List<Map<String, dynamic>>.from(
+              list.map((e) => Map<String, dynamic>.from(e as Map)),
+            ),
+          };
+        }
+      }
+    } catch (_) {}
+
+    // Çevrimdışı veya sunucu uyanırken son doğrulanmış canlı önbelleği kullan
+    final cached = prefs.getString(_liveCacheKey);
+    if (cached != null && cached.isNotEmpty) {
+      try {
+        final data = jsonDecode(cached) as Map<String, dynamic>;
+        final list = data['announcements'];
+        if (list is List && list.isNotEmpty) {
+          return {
+            'from_cache': true,
+            'fetched_at': data['fetched_at'] ?? '',
+            'sources': data['sources'] ?? {},
+            'announcements': List<Map<String, dynamic>>.from(
+              list.map((e) => Map<String, dynamic>.from(e as Map)),
+            ),
+          };
+        }
+      } catch (_) {}
+    }
+
+    return {'from_cache': true, 'fetched_at': '', 'sources': {}, 'announcements': <Map<String, dynamic>>[]};
+  }
 
   // 1. Sınav & Başvuru/Sonuç Takvimleri (20 Adet)
   static Future<List<ExamSchedule>> getExamSchedules() async {
@@ -245,7 +336,7 @@ class ApiService {
   static Future<Map<String, dynamic>> scanCustomWatchersAndNotify() async {
     final response = await http.post(
       Uri.parse("$baseUrl/api/admin/scan-custom-watchers"),
-      headers: _headers,
+      headers: adminHeaders,
     ).timeout(const Duration(seconds: 35));
     if (response.statusCode == 200) {
       return jsonDecode(utf8.decode(response.bodyBytes));

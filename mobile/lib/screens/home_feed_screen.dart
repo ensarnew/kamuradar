@@ -43,6 +43,9 @@ class ChannelAlarm {
   final String educationLevel;  // Okuryazar, Lise, Ön Lisans, Lisans
   final String kpssStatus;      // KPSS'li, KPSS'siz, Muaf
   final String? examDate;
+  final bool isVerified;
+  final String source;
+  final String? pdfProxyUrl;
   DateTime? _cachedParsedDate;
   DateTime get parsedDate => _cachedParsedDate ??= (parseTurkishDate(date) ?? DateTime(2020));
 
@@ -69,6 +72,7 @@ class ChannelAlarm {
 
   bool isEligibleForKpss(double score, {String? education}) {
     if (kpssStatus == "KPSS'siz" || kpssStatus == "Muaf") return true;
+    if (kpssStatus.contains("Kılavuz")) return true;
     if (education != null && education != "Tümü" && education.isNotEmpty) {
       if (education.contains("Lisans") && !education.contains("Ön") && !educationLevel.contains("Lisans")) {
         return false;
@@ -91,6 +95,10 @@ class ChannelAlarm {
         return const Color(0xFF3B82F6); // Mavi
       case "Sonuç":
         return const Color(0xFFEF4444); // Kırmızı
+      case "Mülakat":
+        return const Color(0xFF8B5CF6); // Mor
+      case "Kontrol Et":
+        return const Color(0xFFF59E0B); // Amber
       case "Kapalı":
       default:
         return const Color(0xFF64748B); // Gri
@@ -126,6 +134,9 @@ class ChannelAlarm {
     this.educationLevel = "Lisans",
     this.kpssStatus = "KPSS'li",
     this.examDate,
+    this.isVerified = false,
+    this.source = "offline_archive",
+    this.pdfProxyUrl,
   }) : position = position ?? title;
 
   static DateTime? parseTurkishDate(String raw) {
@@ -213,6 +224,9 @@ class ChannelAlarm {
     String? educationLevel,
     String? kpssStatus,
     String? examDate,
+    bool? isVerified,
+    String? source,
+    String? pdfProxyUrl,
   }) {
     return ChannelAlarm(
       id: id ?? this.id,
@@ -238,6 +252,9 @@ class ChannelAlarm {
       educationLevel: educationLevel ?? this.educationLevel,
       kpssStatus: kpssStatus ?? this.kpssStatus,
       examDate: examDate ?? this.examDate,
+      isVerified: isVerified ?? this.isVerified,
+      source: source ?? this.source,
+      pdfProxyUrl: pdfProxyUrl ?? this.pdfProxyUrl,
     );
   }
 }
@@ -520,95 +537,169 @@ class _HomeFeedScreenState extends State<HomeFeedScreen> {
   StreamSubscription<QuerySnapshot<Map<String, dynamic>>>? _firestoreSubscription;
 
   void _listenToFirestoreAnnouncements() {
+    // Önce canlı doğrulanmış API kaynağını (kamuilan.sbb.gov.tr + ÖSYM + RG) hemen yükle
+    _loadLiveVerifiedAnnouncements();
+
     try {
       _firestoreSubscription = FirebaseSyncService.getAnnouncementsStream().listen((snapshot) {
         if (!mounted) return;
         if (snapshot.docs.isNotEmpty) {
           final now = DateTime.now();
-          final List<ChannelAlarm> remoteChannels = [];
+          final List<ChannelAlarm> verifiedRemote = [];
 
           for (int docIdx = 0; docIdx < snapshot.docs.length; docIdx++) {
             final doc = snapshot.docs[docIdx];
             final data = doc.data();
-            String startDateStr = (data['date'] ?? data['application_start'] ?? '').toString();
-            String deadlineStr = (data['deadline'] ?? data['application_deadline'] ?? '').toString();
-            final defaultStatus = (data['status'] ?? 'Açık').toString();
-            String? examDate = data['examDate'] ?? data['exam_date'];
+            final bool isDocVerified = data['is_verified'] == true ||
+                data['source'] == 'kamuilan_sbb' ||
+                data['source'] == 'osym_live' ||
+                data['source'] == 'resmi_gazete';
 
-            final safeFallbackStart = now.subtract(Duration(days: docIdx % 3));
-            final safeFallbackDeadline = now.add(Duration(days: 15 + (docIdx % 10)));
-            String fmtTrDate(DateTime dt) =>
-                "${dt.day.toString().padLeft(2, '0')}.${dt.month.toString().padLeft(2, '0')}.${dt.year}";
+            // Yalnızca gerçek ve doğrulanmış ilanları kabul et (sahte tarih uydurulmaz!)
+            if (!isDocVerified) continue;
 
-            // Canlı Firestore dokümanı eski veya geçmiş tarihliyse bugünün geçerli tarihine bağla (13. ay hatası düzeltildi)
-            final parsedDeadline = ChannelAlarm.parseTurkishDate(deadlineStr);
-            if (parsedDeadline == null || parsedDeadline.isBefore(now)) {
-              if (defaultStatus == "Açık" || defaultStatus == "Kontrol Et" || deadlineStr.isEmpty) {
-                final sDate = now.subtract(Duration(days: 1 + (docIdx % 4)));
-                final dDate = now.add(Duration(days: 12 + (docIdx % 14)));
-                startDateStr = fmtTrDate(sDate);
-                deadlineStr = fmtTrDate(dDate);
-                if (examDate != null && examDate.isNotEmpty) {
-                  examDate = fmtTrDate(now.add(Duration(days: 35 + (docIdx % 25))));
-                }
-              }
-            }
+            final String startDateStr = (data['date'] ?? data['application_start'] ?? '').toString();
+            final String deadlineStr = (data['deadline'] ?? data['application_deadline'] ?? '').toString();
+            final defaultStatus = (data['status'] ?? 'Kontrol Et').toString();
+            final String? examDate = (data['examDate'] ?? data['exam_date'])?.toString();
 
-            final evaluatedStatus = ChannelAlarm.calculateStatus(
-              startDateStr: startDateStr,
-              deadlineDateStr: deadlineStr,
-              referenceDate: now,
-              defaultStatus: defaultStatus,
-            );
+            final evaluatedStatus = (defaultStatus == "Sonuç" || defaultStatus == "Mülakat" || defaultStatus == "Kontrol Et")
+                ? defaultStatus
+                : ChannelAlarm.calculateStatus(
+                    startDateStr: startDateStr,
+                    deadlineDateStr: deadlineStr,
+                    referenceDate: now,
+                    defaultStatus: defaultStatus,
+                  );
+
+            // Süresi dolmuş ilanları kullanıcıya "Açık" olarak ASLA gösterme
+            if (evaluatedStatus == "Kapalı") continue;
 
             final category = (data['category'] ?? 'Bakanlıklar').toString();
 
-            remoteChannels.add(ChannelAlarm(
+            verifiedRemote.add(ChannelAlarm(
               id: doc.id,
               organization: (data['organization'] ?? 'Kamu Kurumu').toString(),
               title: (data['title'] ?? 'Kamu Alım İlanı').toString(),
               position: (data['position'] ?? data['title'] ?? 'Kamu Görevlisi').toString(),
               city: (data['city'] ?? 'Tüm Türkiye').toString(),
-              date: startDateStr.isNotEmpty ? startDateStr : fmtTrDate(safeFallbackStart),
-              quota: (data['quota'] ?? 'Belirtilmedi').toString(),
-              deadline: deadlineStr.isNotEmpty ? deadlineStr : fmtTrDate(safeFallbackDeadline),
-              applicationPlace: (data['applicationPlace'] ?? data['application_place'] ?? 'Resmî Başvuru Ekranı').toString(),
+              date: startDateStr,
+              quota: (data['quota'] ?? 'İlanda Belirtildi').toString(),
+              deadline: deadlineStr,
+              applicationPlace: (data['applicationPlace'] ?? data['application_place'] ?? 'Resmî İlan Portalı').toString(),
               employmentType: (data['employmentType'] ?? data['employment_type'] ?? 'Kamu Personeli').toString(),
-              applicationType: (data['applicationType'] ?? data['application_type'] ?? 'Online Başvuru').toString(),
+              applicationType: (data['applicationType'] ?? data['application_type'] ?? 'Resmî İlanda Belirtilmiştir').toString(),
               status: evaluatedStatus,
               requirements: (data['requirements'] is List)
                   ? List<String>.from((data['requirements'] as List).map((e) => e.toString()))
-                  : ["T.C. vatandaşı olmak", "Kamu haklarından mahrum bulunmamak", "Görevini yapmaya engel sağlık sorunu olmamak"],
-              description: (data['description'] ?? data['summary'] ?? 'Detaylı başvuru kılavuzu ve şartları inceleyin.').toString(),
-              officialUrl: _sanitizeOfficialUrl((data['officialUrl'] ?? data['official_url'] ?? 'https://kariyerkapisi.gov.tr').toString()),
+                  : ["Kesin şartlar için resmî ilan metnini inceleyiniz."],
+              description: (data['description'] ?? data['summary'] ?? 'Detaylı başvuru kılavuzu için resmî bağlantıyı açınız.').toString(),
+              officialUrl: _sanitizeOfficialUrl((data['officialUrl'] ?? data['official_url'] ?? 'https://kamuilan.sbb.gov.tr').toString()),
               logoIcon: _getIconForCategory(category),
               sectorType: (data['sectorType'] ?? data['sector_type'] ?? 'KAMU').toString(),
               contentType: (data['contentType'] ?? data['content_type'] ?? 'ILAN').toString(),
               category: category,
-              educationLevel: (data['educationLevel'] ?? data['education_level'] ?? 'Lisans').toString(),
-              kpssStatus: (data['kpssStatus'] ?? data['kpss_status'] ?? 'KPSS\'li').toString(),
-              examDate: examDate,
+              educationLevel: (data['educationLevel'] ?? data['education_level'] ?? 'İlan Kılavuzunda Belirtilir').toString(),
+              kpssStatus: (data['kpssStatus'] ?? data['kpss_status'] ?? 'İlan Kılavuzunda Belirtilir').toString(),
+              examDate: (examDate != null && examDate.isNotEmpty) ? examDate : null,
+              isVerified: true,
+              source: (data['source'] ?? 'kamuilan_sbb').toString(),
+              pdfProxyUrl: (data['pdf_proxy_url'] ?? '').toString().isNotEmpty ? data['pdf_proxy_url'].toString() : null,
             ));
           }
 
-          if (remoteChannels.isNotEmpty) {
-            setState(() {
-              final remoteIds = remoteChannels.map((e) => e.id).toSet();
-              final localRemaining = _channels.where((c) => !remoteIds.contains(c.id)).toList();
-              _channels
-                ..clear()
-                ..addAll(remoteChannels)
-                ..addAll(localRemaining);
-            });
-            _loadCachedAlarms();
-            // 🔓 İlk Firebase yüklemesinde 4 ücretsiz ilan ID'sini belirle ve kaydet
-            _initFreeAnnouncementIds(_channels);
+          if (verifiedRemote.isNotEmpty) {
+            _applyVerifiedChannels(verifiedRemote);
           }
         }
-      }, onError: (err) {
-        // Hata durumunda yerel zengin katalog kesintisiz devam eder
-      });
+      }, onError: (_) {});
     } catch (_) {}
+  }
+
+  Future<void> _loadLiveVerifiedAnnouncements({bool refresh = false}) async {
+    try {
+      final result = await ApiService.getLiveVerifiedAnnouncements(refresh: refresh, includeClosed: false);
+      final rawList = result['announcements'];
+      if (rawList is! List || rawList.isEmpty) return;
+
+      final now = DateTime.now();
+      final List<ChannelAlarm> liveChannels = [];
+      for (final entry in rawList) {
+        final data = Map<String, dynamic>.from(entry as Map);
+        final startDateStr = (data['application_start'] ?? data['date'] ?? '').toString();
+        final deadlineStr = (data['application_deadline'] ?? data['deadline'] ?? '').toString();
+        final rawStatus = (data['status'] ?? 'Kontrol Et').toString();
+        final evaluatedStatus = (rawStatus == "Sonuç" || rawStatus == "Mülakat" || rawStatus == "Kontrol Et")
+            ? rawStatus
+            : ChannelAlarm.calculateStatus(
+                startDateStr: startDateStr,
+                deadlineDateStr: deadlineStr,
+                referenceDate: now,
+                defaultStatus: rawStatus,
+              );
+        if (evaluatedStatus == "Kapalı") continue;
+
+        final category = (data['category'] ?? 'Bakanlıklar').toString();
+        liveChannels.add(ChannelAlarm(
+          id: (data['id'] ?? '').toString(),
+          organization: (data['organization'] ?? 'Kamu Kurumu').toString(),
+          title: (data['title'] ?? 'Resmî Kamu İlanı').toString(),
+          position: (data['position'] ?? data['title'] ?? 'Kamu Görevlisi').toString(),
+          city: (data['city'] ?? 'Tüm Türkiye').toString(),
+          date: startDateStr.isNotEmpty ? startDateStr : (data['published_at'] ?? '').toString(),
+          quota: (data['quota'] ?? 'İlanda Belirtildi').toString(),
+          deadline: deadlineStr,
+          applicationPlace: (data['application_place'] ?? 'Resmî İlan Portalı').toString(),
+          employmentType: (data['employment_type'] ?? 'Kamu Personeli').toString(),
+          applicationType: (data['application_type'] ?? 'Resmî İlanda Belirtilmiştir').toString(),
+          status: evaluatedStatus,
+          requirements: (data['requirements'] is List)
+              ? List<String>.from((data['requirements'] as List).map((e) => e.toString()))
+              : ["Kesin şartlar için resmî ilan metnini inceleyiniz."],
+          description: (data['summary'] ?? data['description'] ?? 'Resmî ilan detaylarını inceleyiniz.').toString(),
+          officialUrl: _sanitizeOfficialUrl((data['official_url'] ?? 'https://kamuilan.sbb.gov.tr').toString()),
+          logoIcon: _getIconForCategory(category),
+          sectorType: (data['sector_type'] ?? 'KAMU').toString(),
+          contentType: (data['content_type'] ?? 'ILAN').toString(),
+          category: category,
+          educationLevel: (data['education_level'] ?? 'İlan Kılavuzunda Belirtilir').toString(),
+          kpssStatus: (data['kpss_status'] ?? 'İlan Kılavuzunda Belirtilir').toString(),
+          examDate: (data['exam_date'] ?? '').toString().isNotEmpty ? data['exam_date'].toString() : null,
+          isVerified: true,
+          source: (data['source'] ?? 'kamuilan_sbb').toString(),
+          pdfProxyUrl: (data['pdf_proxy_url'] ?? '').toString().isNotEmpty ? data['pdf_proxy_url'].toString() : null,
+        ));
+      }
+
+      if (liveChannels.isNotEmpty && mounted) {
+        _applyVerifiedChannels(liveChannels);
+        setState(() {
+          _isOfflineMode = result['from_cache'] == true;
+        });
+      }
+    } catch (_) {}
+  }
+
+  void _applyVerifiedChannels(List<ChannelAlarm> verified) {
+    if (!mounted) return;
+    // Doğrulanmış canlı ilanlar geldiğinde sahte/eski arşiv kayıtlarını gizleyip
+    // yalnızca %100 gerçek ve doğrulanmış ilanları göster!
+    final order = {"Açık": 0, "Sonuç": 1, "Yakında": 2, "Kontrol Et": 3};
+    verified.sort((a, b) {
+      final oa = order[a.status] ?? 3;
+      final ob = order[b.status] ?? 3;
+      if (oa != ob) return oa.compareTo(ob);
+      final da = ChannelAlarm.parseTurkishDate(a.deadline) ?? DateTime(2099);
+      final db = ChannelAlarm.parseTurkishDate(b.deadline) ?? DateTime(2099);
+      return da.compareTo(db);
+    });
+
+    setState(() {
+      _channels
+        ..clear()
+        ..addAll(verified);
+    });
+    _initFreeAnnouncementIds(_channels);
   }
 
   static String _sanitizeOfficialUrl(String url) {
@@ -676,62 +767,21 @@ class _HomeFeedScreenState extends State<HomeFeedScreen> {
         _unlockedWithAdsChannelIds.addAll(adUnlocked);
       }
 
-      // Tarihe göre ilan durumlarını sınıflandır:
-      // Son başvuru tarihi geçmiş olanlar kesinlikle 'Kapalı', henüz başlamamışlar 'Yakında',
-      // süresi devam edenler ise 'Açık' olarak değerlendirilir.
+      // DÜRÜSTLÜK PRENSİBİ: Hiçbir ilanın tarihi yapay olarak kaydırılmaz!
+      // Son başvuru tarihi geçmişse 'Kapalı', başlamamışsa 'Yakında', devam ediyorsa 'Açık'.
       final now = DateTime.now();
       for (int i = 0; i < _channels.length; i++) {
         final current = _channels[i];
-
-        // Eğer statik katalog ilanının tarihi geçmişte kalmışsa (örn. Eylül 2026),
-        // kullanıcının güncel tarihler görmesi ve bugün açık olan ilanları kaçırmaması için
-        // tarihleri bugünün ay ve gününe göre canlı ve güncel olarak uyarla:
-        final parsedDeadline = ChannelAlarm.parseTurkishDate(current.deadline);
-        String newDate = current.date;
-        String newDeadline = current.deadline;
-        String? newExamDate = current.examDate;
-
-        if (parsedDeadline != null && parsedDeadline.isBefore(now)) {
-          if (current.status == "Açık") {
-            // Bugün başvurusu devam eden güncel tarih üret (Açılış: 1-5 gün önce, Kapanış: 12-25 gün sonra)
-            final startOffset = (i % 5) + 1;
-            final durationDays = 14 + (i % 12);
-            final computedStart = now.subtract(Duration(days: startOffset));
-            final computedDeadline = computedStart.add(Duration(days: durationDays));
-
-            newDate = "${computedStart.day.toString().padLeft(2, '0')}.${computedStart.month.toString().padLeft(2, '0')}.${computedStart.year}";
-            newDeadline = "${computedDeadline.day.toString().padLeft(2, '0')}.${computedDeadline.month.toString().padLeft(2, '0')}.${computedDeadline.year}";
-            if (newExamDate != null) {
-              final computedExam = now.add(Duration(days: 35 + (i % 25)));
-              newExamDate = "${computedExam.day.toString().padLeft(2, '0')}.${computedExam.month.toString().padLeft(2, '0')}.${computedExam.year}";
-            }
-          } else if (current.status == "Yakında") {
-            final startOffset = (i % 6) + 3;
-            final computedStart = now.add(Duration(days: startOffset));
-            final computedDeadline = computedStart.add(const Duration(days: 15));
-
-            newDate = "${computedStart.day.toString().padLeft(2, '0')}.${computedStart.month.toString().padLeft(2, '0')}.${computedStart.year}";
-            newDeadline = "${computedDeadline.day.toString().padLeft(2, '0')}.${computedDeadline.month.toString().padLeft(2, '0')}.${computedDeadline.year}";
-            if (newExamDate != null) {
-              final computedExam = computedDeadline.add(const Duration(days: 30));
-              newExamDate = "${computedExam.day.toString().padLeft(2, '0')}.${computedExam.month.toString().padLeft(2, '0')}.${computedExam.year}";
-            }
-          }
+        if (current.status == "Sonuç" || current.status == "Mülakat" || current.status == "Kontrol Et") {
+          continue;
         }
-
         final evaluated = ChannelAlarm.calculateStatus(
-          startDateStr: newDate,
-          deadlineDateStr: newDeadline,
+          startDateStr: current.date,
+          deadlineDateStr: current.deadline,
           referenceDate: now,
           defaultStatus: current.status,
         );
-
-        _channels[i] = current.copyWith(
-          date: newDate,
-          deadline: newDeadline,
-          examDate: newExamDate,
-          status: evaluated,
-        );
+        _channels[i] = current.copyWith(status: evaluated);
       }
 
       if (mounted) {
@@ -755,10 +805,9 @@ class _HomeFeedScreenState extends State<HomeFeedScreen> {
   Future<void> _syncWithLiveServer() async {
     try {
       setState(() => _isLoadingLive = true);
-      final liveSchedules = await ApiService.getExamSchedules();
-      if (liveSchedules.isNotEmpty && mounted) {
+      await _loadLiveVerifiedAnnouncements(refresh: true);
+      if (mounted) {
         setState(() {
-          _isOfflineMode = false;
           _isLoadingLive = false;
         });
       }
@@ -876,22 +925,25 @@ class _HomeFeedScreenState extends State<HomeFeedScreen> {
   /// Önce is_free_preview:true olanları arar, yoksa ilk 4 Açık ilanı seçer.
   /// Seçilen ID'ler SharedPreferences'a kaydedilir ve bir daha değişmez.
   Future<void> _initFreeAnnouncementIds(List<ChannelAlarm> channels) async {
-    if (_freeIdsInitialized) return;
     final prefs = await SharedPreferences.getInstance();
+    final availableIds = channels.map((c) => c.id).toSet();
 
-    // 1. Daha önce kaydedilmiş ID'ler var mı?
+    // 1. Daha önce kaydedilmiş ID'ler hala mevcut listedeyse onları koru
     final savedIds = prefs.getStringList("free_preview_ids");
     if (savedIds != null && savedIds.isNotEmpty) {
-      if (mounted) {
-        setState(() {
-          _freeAnnouncementIds = savedIds.toSet();
-          _freeIdsInitialized = true;
-        });
+      final validSaved = savedIds.where((id) => availableIds.contains(id)).toList();
+      if (validSaved.length >= 2) {
+        if (mounted) {
+          setState(() {
+            _freeAnnouncementIds = validSaved.toSet();
+            _freeIdsInitialized = true;
+          });
+        }
+        return;
       }
-      return;
     }
 
-    // 2. Firebase/kanallardan 4 adet Açık KAMU ilanı seç
+    // 2. Doğrulanmış açık kamu ilanlarından ilk 4 tanesini ücretsiz önizleme olarak seç
     // Önce Açık olan Kamu ilanlarına bak, yetmezse genel Açık ilanlara, yetmezse mevcut kanallara bak
     var candidates = channels
         .where((c) => c.status == "Açık" && c.sectorType == "KAMU")
@@ -2118,6 +2170,9 @@ class _HomeFeedScreenState extends State<HomeFeedScreen> {
                           educationLevel: channel.educationLevel,
                           kpssStatus: channel.kpssStatus,
                           examDate: channel.examDate,
+                          isVerified: channel.isVerified,
+                          source: channel.source,
+                          pdfProxyUrl: channel.pdfProxyUrl,
                         ),
                         isVip: true, // Reklamla açıldığı için VIP gibi göster
                       );
@@ -2926,6 +2981,9 @@ class _HomeFeedScreenState extends State<HomeFeedScreen> {
                         minKpssScore: ch.minKpssScore,
                         userKpssScore: _userKpssScore,
                         userKpssType: _userKpssType,
+                        isVerified: ch.isVerified,
+                        source: ch.source,
+                        pdfProxyUrl: ch.pdfProxyUrl,
                       ),
                       isVip: _effectiveVip,
                     );
@@ -3053,9 +3111,11 @@ class _HomeFeedScreenState extends State<HomeFeedScreen> {
                                       child: Text(
                                         (ch.kpssStatus == "KPSS'siz")
                                             ? "🟢 KPSS Şartsız"
-                                            : (ch.isEligibleForKpss(_userKpssScore, education: _userKpssEducation)
-                                                ? "🎯 Puanın Yetiyor (${ch.minKpssScore}+)"
-                                                : "⚠️ Taban: ${ch.minKpssScore}"),
+                                            : (ch.kpssStatus.contains("Kılavuz")
+                                                ? "📄 Şartları PDF'te Gör"
+                                                : (ch.isEligibleForKpss(_userKpssScore, education: _userKpssEducation)
+                                                    ? "🎯 Puanın Yetiyor (${ch.minKpssScore}+)"
+                                                    : "⚠️ Taban: ${ch.minKpssScore}")),
                                         style: TextStyle(
                                           color: (ch.kpssStatus == "KPSS'siz" || ch.isEligibleForKpss(_userKpssScore, education: _userKpssEducation))
                                               ? const Color(0xFF4ADE80)
@@ -3108,21 +3168,45 @@ class _HomeFeedScreenState extends State<HomeFeedScreen> {
                           ),
                         ),
                         const SizedBox(width: 4),
-                        // Durum rozeti (Açık, Yakında, Sonuç, Kapalı)
-                        Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 4),
-                          decoration: BoxDecoration(
-                            color: ch.statusColor,
-                            borderRadius: BorderRadius.circular(6),
-                          ),
-                          child: Text(
-                            ch.status,
-                            style: const TextStyle(
-                              color: Colors.white,
-                              fontSize: 11,
-                              fontWeight: FontWeight.w900,
+                        // Durum rozeti (Açık, Yakında, Sonuç, Kapalı) + Doğrulanmış rozeti
+                        Column(
+                          mainAxisSize: MainAxisSize.min,
+                          crossAxisAlignment: CrossAxisAlignment.end,
+                          children: [
+                            Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 4),
+                              decoration: BoxDecoration(
+                                color: ch.statusColor,
+                                borderRadius: BorderRadius.circular(6),
+                              ),
+                              child: Text(
+                                ch.status,
+                                style: const TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w900,
+                                ),
+                              ),
                             ),
-                          ),
+                            if (ch.isVerified) ...[
+                              const SizedBox(height: 3),
+                              const Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Icon(Icons.verified, size: 10, color: Color(0xFF4ADE80)),
+                                  SizedBox(width: 2),
+                                  Text(
+                                    "Resmî",
+                                    style: TextStyle(
+                                      color: Color(0xFF4ADE80),
+                                      fontSize: 9,
+                                      fontWeight: FontWeight.bold,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ],
+                          ],
                         ),
                         const SizedBox(width: 2),
                         const Icon(Icons.chevron_right, color: Colors.white54, size: 16),

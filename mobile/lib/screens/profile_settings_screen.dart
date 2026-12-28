@@ -117,8 +117,11 @@ class _ProfileSettingsScreenState extends State<ProfileSettingsScreen> {
             ),
             onPressed: () async {
               final pwd = controller.text.trim();
-              if (pwd == "ensarakyr23072005") {
-                Navigator.pop(ctx);
+              if (pwd.isEmpty) return;
+              final ok = await ApiService.adminLogin(pwd);
+              if (ok) {
+                if (ctx.mounted) Navigator.pop(ctx);
+                if (!mounted) return;
                 await Navigator.push(
                   context,
                   MaterialPageRoute(builder: (context) => const AdminPanelScreen()),
@@ -129,12 +132,14 @@ class _ProfileSettingsScreenState extends State<ProfileSettingsScreen> {
                   widget.onUpgradeVip?.call();
                 }
               } else {
-                ScaffoldMessenger.of(context).showSnackBar(
-                  const SnackBar(
-                    backgroundColor: AppTheme.urgentRed,
-                    content: Text("❌ Hatalı yönetici şifresi! Erişim reddedildi."),
-                  ),
-                );
+                if (mounted) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(
+                      backgroundColor: AppTheme.urgentRed,
+                      content: Text("Hatalı yönetici şifresi veya sunucuya ulaşılamadı. Erişim reddedildi."),
+                    ),
+                  );
+                }
               }
             },
             child: const Text("Giriş Yap", style: TextStyle(fontWeight: FontWeight.bold)),

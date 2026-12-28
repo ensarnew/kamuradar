@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'package:http/http.dart' as http;
 import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
+import '../services/api_service.dart';
 import '../theme/app_theme.dart';
 
 class AdminFeedbacksScreen extends StatefulWidget {
@@ -82,6 +83,7 @@ class _AdminFeedbacksScreenState extends State<AdminFeedbacksScreen> {
     try {
       final res = await http.get(
         Uri.parse("https://kamuradar.onrender.com/api/admin/feedbacks"),
+        headers: ApiService.adminHeaders,
       ).timeout(const Duration(seconds: 8));
 
       if (res.statusCode == 200) {
@@ -315,7 +317,7 @@ class _AdminFeedbacksScreenState extends State<AdminFeedbacksScreen> {
                                 try {
                                   final res = await http.post(
                                     Uri.parse("https://kamuradar.onrender.com/api/admin/feedback/reply"),
-                                    headers: {"Content-Type": "application/json"},
+                                    headers: ApiService.adminHeaders,
                                     body: jsonEncode({
                                       "id": docId,
                                       "admin_reply": text,
@@ -383,7 +385,10 @@ class _AdminFeedbacksScreenState extends State<AdminFeedbacksScreen> {
     } catch (_) {
       // 2. Olmazsa Backend Admin Proxy ile sil
       try {
-        await http.delete(Uri.parse("https://kamuradar.onrender.com/api/admin/feedback/$docId"));
+        await http.delete(
+          Uri.parse("https://kamuradar.onrender.com/api/admin/feedback/$docId"),
+          headers: ApiService.adminHeaders,
+        );
       } catch (_) {}
     }
 

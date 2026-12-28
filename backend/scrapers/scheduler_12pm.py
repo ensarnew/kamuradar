@@ -85,12 +85,9 @@ class Daily12PMScheduler:
         new_real_items = []
 
         for scraper_func, name in [
-            (OfficialSourcesScraper.scrape_jandarma, "Jandarma"),
-            (OfficialSourcesScraper.scrape_msu, "MSU"),
+            (OfficialSourcesScraper.scrape_kamuilan_sbb, "Kamu İlan SBB"),
             (OfficialSourcesScraper.scrape_osym, "OSYM"),
             (OfficialSourcesScraper.scrape_resmi_gazete, "Resmi Gazete"),
-            (OfficialSourcesScraper.scrape_iskur_kamu, "ISKUR"),
-            (OfficialSourcesScraper.scrape_kariyer_kapisi, "Kariyer Kapisi"),
         ]:
             try:
                 items = scraper_func()

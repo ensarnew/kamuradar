@@ -5,6 +5,7 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'cache_service.dart';
+import 'api_service.dart';
 import 'notification_service.dart';
 
 class FirebaseSyncService {
@@ -348,7 +349,7 @@ class FirebaseSyncService {
         final fcmUri = Uri.parse("https://kamuradar.onrender.com/api/admin/broadcast-notification");
         final resp = await http.post(
           fcmUri,
-          headers: {"Content-Type": "application/json"},
+          headers: ApiService.adminHeaders,
           body: json.encode({
             "title": title,
             "body": body,
@@ -429,6 +430,7 @@ class FirebaseSyncService {
       try {
         final res = await http.get(
           Uri.parse("https://kamuradar.onrender.com/api/admin/users"),
+          headers: ApiService.adminHeaders,
         ).timeout(const Duration(seconds: 7));
         if (res.statusCode == 200) {
           final List<dynamic> list = jsonDecode(utf8.decode(res.bodyBytes));
@@ -496,7 +498,7 @@ class FirebaseSyncService {
     try {
       await http.post(
         Uri.parse("https://kamuradar.onrender.com/api/admin/set-user-vip"),
-        headers: {"Content-Type": "application/json"},
+        headers: ApiService.adminHeaders,
         body: jsonEncode({
           "uid": uid,
           "is_vip": isVip,

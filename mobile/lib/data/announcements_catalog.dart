@@ -22,118 +22,17 @@ class AnnouncementsCatalog {
     return _cachedDynamicCatalog!;
   }
 
-  static bool _isUpcomingSchedule(ChannelAlarm ch) {
-    final id = ch.id.toLowerCase();
-    // 1. Kesinlikle süresi bitmiş alımlar Yakında olamaz (kullanıcıyı yanıltmaz)
-    if (id == "jandarma-01" || id == "saglik-01" || id == "adalet-01") return false;
-
-    // 2. Takvimi beklenen büyük kamu alımları (POMEM, Bekçi, Subay/Astsubay, Öğretmen vb.)
-    const upcomingRecruitmentIds = {
-      "polis-01", "egm-bekci", "paem-komiser", "pmyo-polis-okulu", "jandarma-astsubay-jamyo",
-      "msu-subay", "msu-astsubay", "msb-subay", "msb-astsubay", "meb-ogretmen-20k",
-      "adalet-cte-ikm", "aile-bakanligi-asdep", "hazine-maliye-guy", "ticaret-gumruk-muhafaza",
-      "kultur-turizm-arkeolog", "ulastirma-denetim", "diyanet-imam-hatip", "icisleri-kaymakamlik",
-      "sayistay-denetci", "danistay-tetkik", "spk-uzman", "bddk-uzman", "tuik-uzman"
-    };
-    if (upcomingRecruitmentIds.contains(id)) return true;
-
-    // 3. Sınavlar ve ÖSYM Takvimi
-    if (ch.contentType == "SINAV" || ch.category.contains("Sınav") || ch.category.contains("ÖSYM")) {
-      return true;
-    }
-
-    // 4. Katalogda orijinal durumu Yakında olanlar
-    return ch.status == "Yakında";
-  }
-
-  static bool _isActuallyOpenAnnouncement(ChannelAlarm ch, int i) {
-    final id = ch.id.toLowerCase();
-    // 1. Kesinlikle süresi bitmiş alımlar Açık olamaz (kullanıcıyı yanıltmaz)
-    if (id == "jandarma-01" || id == "saglik-01" || id == "adalet-01") return false;
-
-    // 2. Canlı taranan bot ilanları (Resmî Gazete, İŞKUR, Kariyer Kapısı)
-    if (id.startsWith("rg-") || id.startsWith("iskur-") || 
-        id.startsWith("kariyer-kapisi-") || id.startsWith("osym-daily-") || 
-        id.startsWith("jnd-daily-") || id.startsWith("msu-daily-") || id.startsWith("live-")) {
-      return true;
-    }
-
-    // 3. Şu an resmi portallarında aktif başvuru ve alım süreci olan güncel kamu ilanları
-    const activeIds = {
-      "msb-iscialimi", "icisleri-nufus", "icisleri-112-cagri", "genclik-spor-yurt",
-      "tarim-orman-muhendis", "sahil-guvenlik", "deniz-kuvvetleri", "hava-kuvvetleri",
-      "kara-kuvvetleri-er", "egm-kriminal", "belediye-01", "belediye-02", "belediye-03",
-      "universite-01", "universite-02", "iskur-kamu-01", "iskur-kamu-02", "saglik-surekli-isci",
-      "adalet-bilisim-01", "sanayi-uzman-01", "cevre-sehircilik-01", "cevre-sehircilik-mimar"
-    };
-    if (activeIds.contains(id)) return true;
-
-    // 4. İŞKUR, Kariyer Kapısı, Üniversiteler, Belediyeler ve Bakanlıklar genelindeki aktif alımlar (ilk 110 ilandan uygun olanlar)
-    if (i < 110 && (
-        ch.applicationPlace.contains("Kariyer Kapısı") ||
-        ch.applicationPlace.contains("İŞKUR") ||
-        ch.applicationPlace.contains("e-Devlet") ||
-        ch.category.contains("İŞKUR") ||
-        ch.category.contains("Belediye") ||
-        ch.category.contains("Üniversite") ||
-        ch.category.contains("Bakanlıklar")
-    )) {
-      return true;
-    }
-
-    return false;
-  }
-
   static ChannelAlarm _normalizeCatalogItem(ChannelAlarm ch, int i, DateTime now) {
-    String newDate = ch.date;
-    String newDeadline = ch.deadline;
-    String? newExamDate = ch.examDate;
-    String newStatus = ch.status;
-
-    String fmtDate(DateTime dt) =>
-        "${dt.day.toString().padLeft(2, '0')}.${dt.month.toString().padLeft(2, '0')}.${dt.year}";
-
-    // 1. Mülakat ve Yerleştirme Sonuçları (eski tarih kalmaz, güncel döneme taşınır)
-    if (ch.contentType == "MULAKAT" || ch.contentType == "SONUC" || ch.id.contains("mulakat") || ch.id.contains("sonuc")) {
-      final sDate = now.subtract(Duration(days: 1 + (i % 5)));
-      final dDate = now.add(Duration(days: 7 + (i % 10)));
-      newDate = fmtDate(sDate);
-      newDeadline = fmtDate(dDate);
-      newStatus = ch.contentType == "SONUC" ? "Sonuç" : "Mülakat";
-    }
-    // 2. Takvimi Açıklanmış / Yakında Başlayacak Olan Alım ve Sınavlar
-    else if (_isUpcomingSchedule(ch)) {
-      final sDate = now.add(Duration(days: 3 + (i % 7)));
-      final dDate = sDate.add(Duration(days: 15 + (i % 8)));
-      newDate = fmtDate(sDate);
-      newDeadline = fmtDate(dDate);
-      if (newExamDate != null) {
-        newExamDate = fmtDate(dDate.add(Duration(days: 30 + (i % 20))));
-      }
-      newStatus = "Yakında";
-    }
-    // 3. Aktif Alımlar ve Katalog İlanları — Tamamı bugünün gerçek tarihine göre güncel tutulur
-    else if (_isActuallyOpenAnnouncement(ch, i)) {
-      final sDate = now.subtract(Duration(days: 1 + (i % 4)));
-      final dDate = now.add(Duration(days: 10 + (i % 12)));
-      newDate = fmtDate(sDate);
-      newDeadline = fmtDate(dDate);
-      if (newExamDate != null) {
-        newExamDate = fmtDate(now.add(Duration(days: 30 + (i % 25))));
-      }
-      newStatus = "Açık";
-    }
-    // 4. Diğer katalog kayıtları da eski Eylül/Ekim 2026 tarihlerinde kalmaz; bugünün tarihine güncellenir
-    else {
-      final sDate = now.subtract(Duration(days: 2 + (i % 6)));
-      final dDate = now.add(Duration(days: 12 + (i % 14)));
-      newDate = fmtDate(sDate);
-      newDeadline = fmtDate(dDate);
-      if (newExamDate != null) {
-        newExamDate = fmtDate(now.add(Duration(days: 35 + (i % 25))));
-      }
-      newStatus = "Açık";
-    }
+    // DÜRÜSTLÜK PRENSİBİ:
+    // Statik katalogdaki hiçbir ilanın tarihi yapay olarak ileri/geri kaydırılmaz.
+    // Gerçek son başvuru tarihi geçmişse dürüstçe 'Kapalı' olarak işaretlenir.
+    // Güncel ve doğrulanmış canlı ilanlar backend API (/api/announcements/live) üzerinden gelir.
+    final evaluatedStatus = ChannelAlarm.calculateStatus(
+      startDateStr: ch.date,
+      deadlineDateStr: ch.deadline,
+      referenceDate: now,
+      defaultStatus: ch.contentType == "SONUC" ? "Sonuç" : (ch.contentType == "MULAKAT" ? "Mülakat" : ch.status),
+    );
 
     String sanitizedUrl = ch.officialUrl;
     if (sanitizedUrl.contains("vatandas.jandarma.gov.tr")) {
@@ -143,15 +42,17 @@ class AnnouncementsCatalog {
       sanitizedUrl = "https://personeltemin.msb.gov.tr";
     }
     if (sanitizedUrl.startsWith("#") || sanitizedUrl.isEmpty) {
-      sanitizedUrl = "https://isealimkariyerkapisi.cbiko.gov.tr";
+      sanitizedUrl = "https://kamuilan.sbb.gov.tr";
     }
 
     return ch.copyWith(
-      date: newDate,
-      deadline: newDeadline,
-      examDate: newExamDate,
-      status: newStatus,
+      date: ch.date,
+      deadline: ch.deadline,
+      examDate: ch.examDate,
+      status: evaluatedStatus,
       officialUrl: sanitizedUrl,
+      isVerified: false,
+      source: 'offline_archive',
     );
   }
 

@@ -1,5 +1,6 @@
-from fastapi import FastAPI, HTTPException, Query, Header
-from fastapi.responses import HTMLResponse
+import time
+from fastapi import FastAPI, HTTPException, Query, Header, Depends
+from fastapi.responses import HTMLResponse, Response, RedirectResponse
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 from typing import Optional, List, Dict, Any
@@ -11,8 +12,19 @@ from models import (
 from database import db
 from services.family_plan import FamilyPlanService
 from services.ai_service import RadarAIService
+from services.admin_auth import verify_password, issue_admin_token, require_admin
+from scrapers.official_sources import OfficialSourcesScraper
 from scrapers.custom_url_watcher import CustomUrlWatcherService
 from scrapers.scheduler_12pm import Daily12PMScheduler
+
+# Canlı doğrulanmış ilan önbelleği (45 dk TTL — spam bildirim atmaz)
+_LIVE_CACHE: Dict[str, Any] = {
+    "items": [],
+    "fetched_at": 0.0,
+    "fetched_at_str": "",
+    "sources": {},
+}
+_LIVE_CACHE_TTL_SECONDS = 45 * 60
 
 
 app = FastAPI(
@@ -141,7 +153,92 @@ def get_exam_schedules():
     return db.exam_schedules
 
 
-# ----------------- 2. AÇIK İLANLAR & 4 İLAN SINIRI (PAYWALL) -----------------
+# ----------------- 2. AÇIK İLANLAR & CANLI DOĞRULANMIŞ İLAN SERVİSİ -----------------
+
+@app.get("/api/announcements/live")
+def get_live_verified_announcements(
+    refresh: bool = False,
+    include_closed: bool = False,
+    category: Optional[str] = None,
+    education_level: Optional[str] = None,
+    kpss_status: Optional[str] = None,
+):
+    """
+    %100 gerçek, doğrulanmış ve güncel kamu ilanlarını döndürür:
+    - T.C. Cumhurbaşkanlığı Strateji ve Bütçe Başkanlığı (kamuilan.sbb.gov.tr)
+    - ÖSYM (osym.gov.tr)
+    - T.C. Resmî Gazete (resmigazete.gov.tr)
+    45 dakika boyunca bellek önbelleğinden hızlıca servis edilir; bildirim spamı atmaz.
+    """
+    now_ts = time.time()
+    cache_expired = (now_ts - _LIVE_CACHE["fetched_at"]) > _LIVE_CACHE_TTL_SECONDS
+
+    if refresh or cache_expired or not _LIVE_CACHE["items"]:
+        from datetime import datetime, timedelta, timezone
+        sbb_items = OfficialSourcesScraper.scrape_kamuilan_sbb()
+        osym_items = OfficialSourcesScraper.scrape_osym()
+        rg_items = OfficialSourcesScraper.scrape_resmi_gazete()
+        combined = sbb_items + osym_items + rg_items
+
+        if combined:
+            _LIVE_CACHE["items"] = combined
+            _LIVE_CACHE["fetched_at"] = now_ts
+            _LIVE_CACHE["fetched_at_str"] = datetime.now(timezone(timedelta(hours=3))).strftime("%d.%m.%Y %H:%M")
+            _LIVE_CACHE["sources"] = {
+                "kamuilan_sbb": len(sbb_items),
+                "osym_live": len(osym_items),
+                "resmi_gazete": len(rg_items),
+            }
+            # In-memory DB ve Firestore'u sessizce güncelle (bildirim atmadan)
+            for item in combined:
+                db.announcements[item.id] = item
+            try:
+                from services.firebase_service import FirebaseNotificationService
+                FirebaseNotificationService.save_announcements_to_firestore(combined)
+            except Exception as fe:
+                print(f"Live Firestore sync note: {fe}")
+
+    items = list(_LIVE_CACHE["items"])
+    if not include_closed:
+        items = [a for a in items if (a.status or "") != "Kapalı"]
+    if category and category != "Tümü":
+        items = [a for a in items if category.lower() in (a.category or "").lower()]
+    if education_level and education_level != "Tümü":
+        items = [a for a in items if a.education_level and education_level.lower() in a.education_level.lower()]
+    if kpss_status and kpss_status != "Tümü":
+        items = [a for a in items if a.kpss_status and a.kpss_status.lower() == kpss_status.lower()]
+
+    return {
+        "status": "ok",
+        "is_verified_feed": True,
+        "fetched_at": _LIVE_CACHE["fetched_at_str"],
+        "sources": _LIVE_CACHE["sources"],
+        "total_count": len(items),
+        "open_count": sum(1 for a in items if a.status == "Açık"),
+        "upcoming_count": sum(1 for a in items if a.status == "Yakında"),
+        "announcements": [a.dict() for a in items],
+    }
+
+
+@app.get("/api/announcements/official-pdf/{ann_id}")
+def get_official_pdf(ann_id: str):
+    """
+    kamuilan.sbb.gov.tr oturumunu arka planda tazeleyerek ilgili ilanın
+    GERÇEK resmî PDF belgesini doğrudan kullanıcıya sunar.
+    """
+    pdf_result = OfficialSourcesScraper.fetch_official_pdf_bytes(ann_id)
+    if pdf_result:
+        pdf_bytes, content_type = pdf_result
+        return Response(
+            content=pdf_bytes,
+            media_type=content_type,
+            headers={
+                "Content-Disposition": f'inline; filename="kamuradar-{ann_id}.pdf"',
+                "Cache-Control": "public, max-age=1800",
+            },
+        )
+    return RedirectResponse(url="https://kamuilan.sbb.gov.tr/", status_code=302)
+
 
 @app.get("/api/announcements/open")
 def get_open_announcements(
@@ -314,14 +411,20 @@ def get_user_status(user_id: str):
 
 @app.post("/api/cron/trigger-12pm")
 @app.post("/api/cron/trigger-slot")
-def trigger_periodic_cron(slot_hour: Optional[int] = None, force: bool = False):
+def trigger_periodic_cron(
+    slot_hour: Optional[int] = None,
+    force: bool = False,
+    x_admin_token: Optional[str] = Header(default=None, alias="X-Admin-Token"),
+):
     """
-    Canlı kamu kaynaklarını (Resmî Gazete vb.) tarar.
+    Canlı kamu kaynaklarını (kamuilan.sbb.gov.tr, ÖSYM, Resmî Gazete) tarar.
     Sunucu tarafı 2 saatlik cooldown korumasıyla spam bildirimleri tamamen engeller.
-    Yalnızca gerçekten yeni tespit edilen ilanlar için tek seferlik bildirim gönderir.
+    force=true yalnızca geçerli yönetici oturumuyla kullanılabilir.
     """
     try:
-        report = Daily12PMScheduler.run_daily_12pm_batch(force=force)
+        from services.admin_auth import verify_admin_token
+        allow_force = bool(force and verify_admin_token(x_admin_token))
+        report = Daily12PMScheduler.run_daily_12pm_batch(force=allow_force)
         return report
     except Exception as e:
         import traceback
@@ -378,7 +481,23 @@ def get_radar_ai_quota(user_id: str):
     }
 
 
-# ----------------- 7. YÖNETİCİ ÖZEL BİLDİRİM & REKLAM/VİDEO YÖNLENDİRME (FCM) -----------------
+# ----------------- 7. YÖNETİCİ GİRİŞİ, ÖZEL BİLDİRİM & REKLAM/VİDEO YÖNLENDİRME (FCM) -----------------
+
+class AdminLoginRequest(BaseModel):
+    password: str
+
+@app.post("/api/admin/login")
+def admin_login(req: AdminLoginRequest):
+    """Sunucu tarafında yönetici şifresini doğrular ve 24 saatlik imzalı token döndürür."""
+    if not verify_password(req.password):
+        raise HTTPException(status_code=401, detail="Hatalı yönetici şifresi! Erişim reddedildi.")
+    token_info = issue_admin_token()
+    return {
+        "status": "success",
+        "token": token_info["token"],
+        "expires_at": token_info["expires_at"],
+        "expires_in": token_info["expires_in"],
+    }
 
 class AdminBroadcastNotificationRequest(BaseModel):
     title: str
@@ -387,7 +506,10 @@ class AdminBroadcastNotificationRequest(BaseModel):
     target_topic: str = "kamuradar_all"
 
 @app.post("/api/admin/broadcast-notification")
-def send_admin_broadcast_notification(req: AdminBroadcastNotificationRequest):
+def send_admin_broadcast_notification(
+    req: AdminBroadcastNotificationRequest,
+    _admin: bool = Depends(require_admin),
+):
     """
     Yöneticinin tüm kullanıcılara veya belirli hedefe anlık push bildirimi fırlatmasını sağlar.
     Kullanıcı bildirime tıkladığında doğrudan yöneticinin belirttiği özel video (YouTube/TikTok),
@@ -425,7 +547,7 @@ class SetUserVipRequest(BaseModel):
     plan: str = "vip_family_plan"
 
 @app.post("/api/admin/set-user-vip")
-def admin_set_user_vip(req: SetUserVipRequest):
+def admin_set_user_vip(req: SetUserVipRequest, _admin: bool = Depends(require_admin)):
     """
     Yöneticinin herhangi bir kullanıcıya doğrudan VIP tanımlamasını sağlar.
     Firebase Admin yetkisiyle kurallara takılmadan doğrudan Firestore'a yazar.
@@ -451,7 +573,7 @@ def admin_set_user_vip(req: SetUserVipRequest):
         raise HTTPException(status_code=500, detail=str(e))
 
 @app.post("/api/admin/scan-custom-watchers")
-def admin_scan_custom_watchers():
+def admin_scan_custom_watchers(_admin: bool = Depends(require_admin)):
     """
     Tüm kullanıcıların Firestore'daki özel linklerini (Custom Watchers) anlık tarar.
     Takip eden kullanıcılara Firebase Push Bildirimi fırlatır!
@@ -502,7 +624,7 @@ def admin_scan_custom_watchers():
         raise HTTPException(status_code=500, detail=str(e))
 
 @app.get("/api/admin/users")
-def admin_list_users():
+def admin_list_users(_admin: bool = Depends(require_admin)):
     """
     Tüm kayıtlı kullanıcıları ve gerçek VIP durumlarını Firestore'dan çeker.
     Admin paneli için eksiksiz liste döndürür.
@@ -559,7 +681,7 @@ def submit_feedback_admin_proxy(payload: dict):
         raise HTTPException(status_code=500, detail=str(e))
 
 @app.get("/api/admin/feedbacks")
-def admin_get_feedbacks():
+def admin_get_feedbacks(_admin: bool = Depends(require_admin)):
     """
     Firebase Admin SDK ile Firestore 'feedbacks' koleksiyonunu okur.
     Güvenlik kurallarından ve index engellerinden tamamen muaftır.
@@ -584,7 +706,7 @@ def admin_get_feedbacks():
         raise HTTPException(status_code=500, detail=str(e))
 
 @app.post("/api/admin/feedback/reply")
-def admin_reply_feedback(payload: dict):
+def admin_reply_feedback(payload: dict, _admin: bool = Depends(require_admin)):
     """
     Yönetici yanıtını Firebase Admin yetkisiyle Firestore'a kaydeder.
     """
@@ -607,7 +729,7 @@ def admin_reply_feedback(payload: dict):
         raise HTTPException(status_code=500, detail=str(e))
 
 @app.delete("/api/admin/feedback/{doc_id}")
-def admin_delete_feedback(doc_id: str):
+def admin_delete_feedback(doc_id: str, _admin: bool = Depends(require_admin)):
     """
     Geri bildirimi Firebase Admin yetkisiyle Firestore'dan siler.
     """

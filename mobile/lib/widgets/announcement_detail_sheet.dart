@@ -28,6 +28,9 @@ class AnnouncementDetailData {
   final int? minKpssScore;
   final double? userKpssScore;
   final String? userKpssType;
+  final bool isVerified;
+  final String? source;
+  final String? pdfProxyUrl;
 
   const AnnouncementDetailData({
     required this.id,
@@ -59,6 +62,9 @@ class AnnouncementDetailData {
     this.minKpssScore,
     this.userKpssScore,
     this.userKpssType,
+    this.isVerified = false,
+    this.source,
+    this.pdfProxyUrl,
   });
 }
 
@@ -118,9 +124,12 @@ class _AnnouncementDetailSheetState extends State<AnnouncementDetailSheet> {
     return url;
   }
 
-  Future<void> _handleApply() async {
+  Future<void> _handleApply({String? overrideUrl}) async {
     void openUrl() async {
-      final safeUrl = _sanitizeUrl(widget.item.officialUrl);
+      final rawTarget = (overrideUrl != null && overrideUrl.isNotEmpty)
+          ? overrideUrl
+          : widget.item.officialUrl;
+      final safeUrl = _sanitizeUrl(rawTarget);
       final uri = Uri.parse(safeUrl);
       try {
         await launchUrl(uri, mode: LaunchMode.externalApplication);
@@ -133,7 +142,12 @@ class _AnnouncementDetailSheetState extends State<AnnouncementDetailSheet> {
       }
     }
 
-    // Resmî linke yönlendirmeden önce geçiş reklamı göster
+    // VIP kullanıcılar reklamsız doğrudan resmî ilana / PDF'e gider!
+    if (widget.isVip) {
+      openUrl();
+      return;
+    }
+
     AdService.instance.showInterstitialAd(
       onComplete: openUrl,
     );
@@ -621,12 +635,24 @@ class _AnnouncementDetailSheetState extends State<AnnouncementDetailSheet> {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Row(
-                            children: const [
-                              Icon(Icons.verified_outlined, color: Color(0xFF38BDF8), size: 16),
-                              SizedBox(width: 6),
-                              Text(
-                                "Resmî Bilgi Kaynağı",
-                                style: TextStyle(color: Color(0xFF38BDF8), fontSize: 12, fontWeight: FontWeight.bold),
+                            children: [
+                              Icon(
+                                item.isVerified ? Icons.verified : Icons.verified_outlined,
+                                color: item.isVerified ? const Color(0xFF22C55E) : const Color(0xFF38BDF8),
+                                size: 16,
+                              ),
+                              const SizedBox(width: 6),
+                              Expanded(
+                                child: Text(
+                                  item.isVerified
+                                      ? "Doğrulanmış Resmî Kaynak (${item.source == 'kamuilan_sbb' ? 'T.C. Kamu İlan Portalı' : item.source == 'osym_live' ? 'ÖSYM' : 'Resmî Gazete'})"
+                                      : "Resmî Bilgi Kaynağı",
+                                  style: TextStyle(
+                                    color: item.isVerified ? const Color(0xFF4ADE80) : const Color(0xFF38BDF8),
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.bold,
+                                  ),
+                                ),
                               ),
                             ],
                           ),
@@ -642,6 +668,26 @@ class _AnnouncementDetailSheetState extends State<AnnouncementDetailSheet> {
                               ),
                             ),
                           ),
+                          if (item.pdfProxyUrl != null && item.pdfProxyUrl!.isNotEmpty) ...[
+                            const SizedBox(height: 10),
+                            SizedBox(
+                              width: double.infinity,
+                              child: OutlinedButton.icon(
+                                style: OutlinedButton.styleFrom(
+                                  foregroundColor: const Color(0xFF4ADE80),
+                                  side: const BorderSide(color: Color(0xFF22C55E)),
+                                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                                  padding: const EdgeInsets.symmetric(vertical: 10),
+                                ),
+                                icon: const Icon(Icons.picture_as_pdf, size: 18),
+                                label: const Text(
+                                  "Resmî İlan PDF Belgesini Aç",
+                                  style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold),
+                                ),
+                                onPressed: () => _handleApply(overrideUrl: item.pdfProxyUrl),
+                              ),
+                            ),
+                          ],
                           const SizedBox(height: 6),
                           const Text(
                             "KamuRadar bağımsız bir takip platformudur; herhangi bir devlet kurumunu temsil etmez. Başvurular doğrudan ilgili kurumun resmî web adresi üzerinden yapılır.",

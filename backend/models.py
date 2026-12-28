@@ -53,14 +53,25 @@ class Announcement(BaseModel):
     organization: str
     category: str
     content_type: ContentType = ContentType.ILAN
-    education_level: Optional[str] = "Lisans"  # Okuryazar, Lise, Ön Lisans, Lisans
-    kpss_status: Optional[str] = "KPSS'li"      # KPSS'li, KPSS'siz, Muaf
+    sector_type: str = "KAMU"
+    position: Optional[str] = None
+    city: str = "Tüm Türkiye"
+    quota: Optional[str] = None
+    status: Optional[str] = None  # "Açık", "Yakında", "Kapalı", "Sonuç"
+    education_level: Optional[str] = "Belirtilmedi"
+    kpss_status: Optional[str] = "Belirtilmedi"
+    application_place: Optional[str] = None
+    employment_type: Optional[str] = None
+    application_type: Optional[str] = None
     exam_date: Optional[str] = None
     application_deadline: Optional[str] = None
     summary: str
     requirements: List[str] = []
     application_start: Optional[str] = None
     official_url: str
+    pdf_proxy_url: Optional[str] = None
+    source: str = "manual"
+    is_verified: bool = False
     published_at: str
     scanned_at_12pm: str
     is_hot: bool = False
