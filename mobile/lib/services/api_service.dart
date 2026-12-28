@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'package:flutter/services.dart' show rootBundle;
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 import '../models/announcement.dart';
@@ -53,7 +54,8 @@ class ApiService {
   }
 
   /// %100 gerçek ve resmî kaynaklardan (kamuilan.sbb.gov.tr, ÖSYM, Resmî Gazete)
-  /// çekilen doğrulanmış canlı ilanları döndürür. İnternet yoksa son doğrulanmış önbelleği verir.
+  /// çekilen doğrulanmış canlı ilanları döndürür. Sunucu geçici olarak eksik/boş dönerse
+  /// son iyi önbelleği veya paketlenmiş doğrulanmış snapshot'ı verir.
   static Future<Map<String, dynamic>> getLiveVerifiedAnnouncements({
     bool refresh = false,
     bool includeClosed = false,
@@ -63,12 +65,12 @@ class ApiService {
       final uri = Uri.parse(
         "$baseUrl/api/announcements/live?refresh=$refresh&include_closed=$includeClosed",
       );
-      final response = await http.get(uri, headers: _headers).timeout(const Duration(seconds: 20));
+      final response = await http.get(uri, headers: _headers).timeout(const Duration(seconds: 22));
       if (response.statusCode == 200) {
         final rawBody = utf8.decode(response.bodyBytes);
         final data = jsonDecode(rawBody) as Map<String, dynamic>;
         final list = data['announcements'];
-        if (list is List && list.isNotEmpty) {
+        if (list is List && list.length >= 5) {
           await prefs.setString(_liveCacheKey, rawBody);
           return {
             'from_cache': false,
@@ -82,13 +84,13 @@ class ApiService {
       }
     } catch (_) {}
 
-    // Çevrimdışı veya sunucu uyanırken son doğrulanmış canlı önbelleği kullan
+    // 2. Son başarılı tam önbelleği kullan
     final cached = prefs.getString(_liveCacheKey);
     if (cached != null && cached.isNotEmpty) {
       try {
         final data = jsonDecode(cached) as Map<String, dynamic>;
         final list = data['announcements'];
-        if (list is List && list.isNotEmpty) {
+        if (list is List && list.length >= 5) {
           return {
             'from_cache': true,
             'fetched_at': data['fetched_at'] ?? '',
@@ -100,6 +102,23 @@ class ApiService {
         }
       } catch (_) {}
     }
+
+    // 3. Paketlenmiş gerçek tarihli doğrulanmış snapshot (kamuilan.sbb.gov.tr + ÖSYM)
+    try {
+      final snapRaw = await rootBundle.loadString('assets/data/verified_sbb_snapshot.json');
+      final data = jsonDecode(snapRaw) as Map<String, dynamic>;
+      final list = data['announcements'];
+      if (list is List && list.isNotEmpty) {
+        return {
+          'from_cache': true,
+          'fetched_at': data['fetched_at'] ?? '',
+          'sources': data['sources'] ?? {},
+          'announcements': List<Map<String, dynamic>>.from(
+            list.map((e) => Map<String, dynamic>.from(e as Map)),
+          ),
+        };
+      }
+    } catch (_) {}
 
     return {'from_cache': true, 'fetched_at': '', 'sources': {}, 'announcements': <Map<String, dynamic>>[]};
   }

@@ -210,20 +210,34 @@ class OfficialSourcesScraper:
 
     @classmethod
     def _fetch_sbb_html_with_session(cls) -> Tuple[str, urllib.request.OpenerDirector]:
-        ctx = ssl.create_default_context()
-        jar = http.cookiejar.CookieJar()
-        opener = urllib.request.build_opener(
-            urllib.request.HTTPCookieProcessor(jar),
-            urllib.request.HTTPSHandler(context=ctx),
-        )
-        opener.addheaders = [
-            ("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"),
-            ("Accept-Language", "tr-TR,tr;q=0.9"),
-            ("Referer", cls.SBB_URL),
-        ]
-        with opener.open(cls.SBB_URL, timeout=15) as resp:
-            raw = resp.read().decode("utf-8", errors="ignore")
-        return raw, opener
+        import time as _time
+        last_err = None
+        for attempt in range(2):
+            try:
+                ctx = ssl.create_default_context()
+                jar = http.cookiejar.CookieJar()
+                opener = urllib.request.build_opener(
+                    urllib.request.HTTPCookieProcessor(jar),
+                    urllib.request.HTTPSHandler(context=ctx),
+                )
+                opener.addheaders = [
+                    ("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"),
+                    ("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"),
+                    ("Accept-Language", "tr-TR,tr;q=0.9"),
+                    ("Referer", cls.SBB_URL),
+                    ("Connection", "close"),
+                ]
+                with opener.open(cls.SBB_URL, timeout=25) as resp:
+                    raw = resp.read().decode("utf-8", errors="ignore")
+                if raw and "ilanDetay.aspx" in raw:
+                    return raw, opener
+            except Exception as e:
+                last_err = e
+                if attempt == 0:
+                    _time.sleep(0.8)
+        if last_err:
+            raise last_err
+        raise RuntimeError("kamuilan.sbb.gov.tr boş yanıt döndürdü")
 
     @classmethod
     def _extract_sbb_cards(cls, page_html: str) -> List[dict]:

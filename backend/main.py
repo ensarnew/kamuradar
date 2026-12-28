@@ -174,10 +174,28 @@ def get_live_verified_announcements(
     cache_expired = (now_ts - _LIVE_CACHE["fetched_at"]) > _LIVE_CACHE_TTL_SECONDS
 
     if refresh or cache_expired or not _LIVE_CACHE["items"]:
+        import os, json
         from datetime import datetime, timedelta, timezone
         sbb_items = OfficialSourcesScraper.scrape_kamuilan_sbb()
         osym_items = OfficialSourcesScraper.scrape_osym()
         rg_items = OfficialSourcesScraper.scrape_resmi_gazete()
+
+        # Render sunucusunun IP'si kamuilan.sbb.gov.tr'ye geçici olarak erişemezse
+        # önceki başarılı SBB önbelleğini veya gerçek tarihli yedek snapshot'ı koru!
+        if not sbb_items:
+            prev_sbb = [a for a in _LIVE_CACHE["items"] if getattr(a, "source", "") == "kamuilan_sbb"]
+            if prev_sbb:
+                sbb_items = prev_sbb
+            else:
+                snap_path = os.path.join(os.path.dirname(__file__), "data", "verified_sbb_snapshot.json")
+                if os.path.exists(snap_path):
+                    try:
+                        with open(snap_path, "r", encoding="utf-8") as sf:
+                            snap_raw = json.load(sf)
+                        sbb_items = [Announcement(**entry) for entry in snap_raw.get("announcements", [])]
+                    except Exception as se:
+                        print(f"Snapshot okuma notu: {se}")
+
         combined = sbb_items + osym_items + rg_items
 
         if combined:
@@ -189,7 +207,6 @@ def get_live_verified_announcements(
                 "osym_live": len(osym_items),
                 "resmi_gazete": len(rg_items),
             }
-            # In-memory DB ve Firestore'u sessizce güncelle (bildirim atmadan)
             for item in combined:
                 db.announcements[item.id] = item
             try:
@@ -198,7 +215,18 @@ def get_live_verified_announcements(
             except Exception as fe:
                 print(f"Live Firestore sync note: {fe}")
 
-    items = list(_LIVE_CACHE["items"])
+    from datetime import datetime, timedelta, timezone
+    today_tr = datetime.now(timezone(timedelta(hours=3))).date()
+    from scrapers.official_sources import _parse_tr_date_range, _evaluate_status
+
+    items = []
+    for a in _LIVE_CACHE["items"]:
+        if getattr(a, "source", "") == "kamuilan_sbb" and a.application_start and a.application_deadline:
+            sd, ed = _parse_tr_date_range(f"{a.application_start} - {a.application_deadline}", today_tr)
+            if sd or ed:
+                a = a.copy(update={"status": _evaluate_status(sd, ed, today_tr)})
+        items.append(a)
+
     if not include_closed:
         items = [a for a in items if (a.status or "") != "Kapalı"]
     if category and category != "Tümü":

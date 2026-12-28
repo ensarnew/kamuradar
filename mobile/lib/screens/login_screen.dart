@@ -55,12 +55,17 @@ class _LoginScreenState extends State<LoginScreen> {
       if (mounted) {
         final errStr = e.toString();
         String userFriendly = "Google ile giriş yapılamadı.";
-        if (errStr.contains("network") || errStr.contains("SocketException")) {
+        if (errStr.contains("network") || errStr.contains("SocketException") || errStr.contains("ApiException: 7")) {
           userFriendly = "İnternet bağlantınızı kontrol edin ve tekrar deneyin.";
-        } else if (errStr.contains("10") || errStr.contains("DEVELOPER_ERROR")) {
-          userFriendly = "Google Girişi Yapılandırma Hatası: Firebase Console'a SHA-1 parmak izi eklenmelidir.";
+        } else if (errStr.contains("ApiException: 10") || errStr.contains("DEVELOPER_ERROR") || errStr.contains("sign_in_failed")) {
+          userFriendly = "Google Girişi Yapılandırma Hatası (Kod 10): Firebase Console'a Google Play Uygulama İmzalama SHA-1/SHA-256 parmak izleri eklenmelidir.";
         } else if (errStr.contains("12500")) {
           userFriendly = "Google Play Hizmetleri bağlantı hatası (12500). Lütfen tekrar deneyin.";
+        } else if (errStr.contains("12501")) {
+          userFriendly = "Google hesap seçimi iptal edildi.";
+        } else {
+          final shortErr = errStr.length > 100 ? "${errStr.substring(0, 100)}..." : errStr;
+          userFriendly = "Google giriş hatası: $shortErr";
         }
         setState(() {
           _errorMessage = userFriendly;

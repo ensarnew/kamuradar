@@ -681,11 +681,24 @@ class _HomeFeedScreenState extends State<HomeFeedScreen> {
   }
 
   void _applyVerifiedChannels(List<ChannelAlarm> verified) {
-    if (!mounted) return;
-    // Doğrulanmış canlı ilanlar geldiğinde sahte/eski arşiv kayıtlarını gizleyip
-    // yalnızca %100 gerçek ve doğrulanmış ilanları göster!
-    final order = {"Açık": 0, "Sonuç": 1, "Yakında": 2, "Kontrol Et": 3};
-    verified.sort((a, b) {
+    if (!mounted || verified.isEmpty) return;
+
+    final int verifiedIlanCount = verified.where((c) => c.contentType == "ILAN").length;
+    final order = {"Açık": 0, "Sonuç": 1, "Mülakat": 1, "Yakında": 2, "Kontrol Et": 3};
+
+    List<ChannelAlarm> nextList;
+    if (verifiedIlanCount >= 5) {
+      // Tam ve doğrulanmış ilan listesi geldi -> doğrudan bunu göster!
+      nextList = List.from(verified);
+    } else {
+      // Kısmi yanıt (ör. sadece 1 ÖSYM sonucu) geldiyse mevcut listeyi ASLA silme, üste birleştir!
+      final incomingIds = verified.map((e) => e.id).toSet();
+      final existingVerified = _channels.where((c) => c.isVerified && !incomingIds.contains(c.id)).toList();
+      final existingOther = _channels.where((c) => !c.isVerified && !incomingIds.contains(c.id)).toList();
+      nextList = [...verified, ...existingVerified, ...existingOther];
+    }
+
+    nextList.sort((a, b) {
       final oa = order[a.status] ?? 3;
       final ob = order[b.status] ?? 3;
       if (oa != ob) return oa.compareTo(ob);
@@ -697,7 +710,7 @@ class _HomeFeedScreenState extends State<HomeFeedScreen> {
     setState(() {
       _channels
         ..clear()
-        ..addAll(verified);
+        ..addAll(nextList);
     });
     _initFreeAnnouncementIds(_channels);
   }
