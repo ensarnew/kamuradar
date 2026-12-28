@@ -14,11 +14,11 @@
       },
       "oauth_client": [
         {
-          "client_id": "23507411940-5i2eivqrvefm9mk25fm7smievrsaou0n.apps.googleusercontent.com",
+          "client_id": "23507411940-hou4dgams3num3snhqdjii3lv13g8t3c.apps.googleusercontent.com",
           "client_type": 1,
           "android_info": {
             "package_name": "com.kamuradar.app",
-            "certificate_hash": "9ffb567919da0113f858b61304d5bfd493458a3c"
+            "certificate_hash": "738a918af99830c4e80fbaada547c506c8739179"
           }
         },
         {
